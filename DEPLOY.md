@@ -27,7 +27,7 @@ Supabase 是免费的云数据库（带账号登录），用来存数据、多�
 ### 1.2 跑增量迁移脚本（按顺序）
 
 主表建好后，依次把下面这些 `.sql` 文件内容粘进 SQL Editor 各跑一次
-（每个都是 `CREATE TABLE IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`，重复跑也安全）：
+已经执行过的迁移请跳过，尤其不要重复创建触发器。
 
 ```
 supabase-sync-fix-2026-05-25.sql              （字段修复 + 序列修复）
@@ -35,10 +35,10 @@ supabase-sync-missing-columns-2026-06-05.sql  （补字段）
 supabase-ar-receipt-account-2026-06-05.sql    （对账收款账户字段）
 supabase-app-users-2026-06-06.sql             （用户/角色表）
 supabase-audit-logs-2026-06-07.sql            （操作日志表）
+supabase/migrations/20261217084724_surplus_roll_movements.sql （结余库存与送厂加工，基础表之后执行）
 ```
 
-> 也可以只跑 `supabase-schema.sql`（已包含最新结构），上面的增量脚本是给
-> 老版本升级用的。**全新部署只需第 1.1 步的 schema 即可。**
+> 全新部署请先执行第 1.1 步，再执行 `20261217084724_surplus_roll_movements.sql`。其余脚本用于老版本升级。
 
 ### 1.3 关闭邮箱验证（让你能自己建员工账号）
 

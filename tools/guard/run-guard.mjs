@@ -1,6 +1,9 @@
 import { spawnSync } from 'node:child_process';
 
 const commands = [
+  [process.execPath, ['tools/guard/shipment-history-tests.mjs'], 'shipment history'],
+  [process.execPath, ['tools/guard/roll-sync-tests.mjs'], 'inventory sync'],
+  [process.execPath, ['tools/guard/surplus-tests.mjs'], 'surplus and subcontracting'],
   [process.execPath, ['tools/guard/edit-sync-tests.mjs'], 'editor sync guard'],
   [process.execPath, ['tools/guard/regression-tests.mjs'], 'regression guard'],
   [process.execPath, ['tools/guard/business-rule-registry-tests.mjs'], 'business rule registry guard'],

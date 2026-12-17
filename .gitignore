@@ -6,6 +6,7 @@
 
 # 依赖
 node_modules/
+supabase/.temp/
 
 # 迁移脚本
 migrate_to_supabase.mjs

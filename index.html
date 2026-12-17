@@ -205,7 +205,7 @@ input[type=number]{-moz-appearance:textfield}
 <div id="mn">
   <div class="topb">
     <div><h1 id="pt">工作台</h1><p id="ps">东莞市巨人纺织有限公司</p></div>
-    <div style="text-align:center;font-size:11px;color:var(--t3)"><div id="clk"></div><div id="app-build" style="font-size:10px" title="当前前端版本">编辑保护 1022.2</div></div>
+    <div style="text-align:center;font-size:11px;color:var(--t3)"><div id="clk"></div><div id="app-build" style="font-size:10px" title="当前前端版本">库存与委外 1217.1</div></div>
     <div style="display:flex;gap:6px"><button id="chpwd-btn" class="btn bs bsm" style="display:none;font-size:12px;padding:4px 10px" title="修改我的登录密码" onclick="openChangePassword()">🔑 修改密码</button><button id="lock-btn" class="btn bs bsm" style="display:none;font-size:14px;padding:4px 10px" title="一键锁屏" onclick="lockScreen()">🔒</button><button id="logout-btn" class="btn bs bsm" style="display:none">安全退出</button></div>
   </div>
   <div class="pg" id="pg"></div>
@@ -472,6 +472,24 @@ var LOGO="data:image/jpeg;base64,"+[
 // ═══ HELPERS ═══
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,5);}
 function tod(){return new Date().toISOString().slice(0,10);}
+// 业务日期取电脑当地日历日，避免北京时间凌晨被记到前一天。
+function fgLocalDate(offsetDays){
+  var d=new Date();
+  d.setDate(d.getDate()+(offsetDays||0));
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function fgValidOutDate(s){
+  if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s)||s.slice(0,4)==='0000')return false;
+  var d=new Date(s+'T00:00:00Z');
+  return isFinite(d.getTime())&&d.toISOString().slice(0,10)===s;
+}
+function fgReadOutDate(id){
+  var el=document.getElementById(id);
+  if(el&&fgValidOutDate(el.value))return el.value;
+  alert('请填写有效的出货日期，年份须为四位数。');
+  if(el)el.focus();
+  return '';
+}
 function fmt(v){return v||'—';}
 function fmtM(n){return n?'¥'+(+n).toLocaleString('zh-CN',{minimumFractionDigits:2}):'—';}
 function fmtN(n){return n?(+n).toLocaleString('zh-CN',{maximumFractionDigits:0}):'0';}
@@ -666,11 +684,12 @@ function sBx(s){
 }
 // ── 自动计算出货进度（纯读取，不改任何数据）──
 function isInactiveFgRoll(r){
-  return r&&['returned','voided','repaired','written_off','returned_to_supplier'].indexOf(r.status)>=0;
+  // 结余仍属本公司，但不参与客户订单的成品、出货进度。
+  return r&&(r.status==='surplus'||['returned','voided','repaired','written_off','returned_to_supplier'].indexOf(r.status)>=0);
 }
 function orderShipmentRecords(o){
   if(!o)return[];
-  return (DB.fgouts||[]).filter(function(x){return x&&(x.ordId===o.id||x.ordNo===o.no);});
+  return (DB.fgouts||[]).filter(function(x){return x&&!arOutIsVoided(x)&&(x.ordId===o.id||x.ordNo===o.no);});
 }
 function hasUnshippedActiveRolls(o){
   if(!o)return false;
@@ -1112,8 +1131,16 @@ var TABLE_MAP = {
 };
 
 function textVal(v){return v===null||v===undefined?'':String(v).trim();}
+function surplusHasRef(row,field,id){
+  var meta=row&&row.surplusMeta;
+  if(!meta||!textVal(id))return false;
+  return textVal(meta[field])===textVal(id)||(Array.isArray(meta.history)&&meta.history.some(function(event){
+    return event&&textVal(event[field])===textVal(id);
+  }));
+}
 function orderRefMatches(row,ord){
   if(!row||!ord)return false;
+  if(surplusHasRef(row,'targetId',ord.id))return true;
   var rid=textVal(row.ordId||row.ord_id||row.orderId||row.order_id).split('::')[0];
   var rno=textVal(row.ordNo||row.ord_no||row.orderNo||row.order_no);
   return (!!rid&&rid===textVal(ord.id)) || (!!rno&&rno===textVal(ord.no));
@@ -1182,6 +1209,7 @@ function canDeleteFactory(id){
   if(!f)return {ok:false,refs:[],message:'工厂不存在，无法删除。'};
   var name=textVal(f.nm);
   var refs=[];
+  addRefCount(refs,'结余布存放及加工记录','fgr',function(row){return surplusHasRef(row,'factoryId',id);});
   [['yn','纱线采购'],['yo','发料/回仓'],['t','加工跟踪'],['wd','织厂加工单'],['dd','染整加工单'],['gfy','坯布发货'],['mat','物料档案']].forEach(function(pair){
     addRefCount(refs,pair[1],pair[0],function(row){return rowHasFactory(row,id,name);});
   });
@@ -1740,6 +1768,8 @@ async function upsertCloudRows(key,table,rows){
   var payload=rowsToCloudPayloadForKey(key,rows);
   // 应用已知缺失字段过滤
   var pre=_getSkippedCols(key);
+  // 结余记录的所在仓、用途和完整流水不可剥离，即使旧客户端曾缓存缺列。
+  if(key==='fgr')pre=pre.filter(function(col){return col!=='surplus_meta';});
   if(pre.length)payload=withoutCloudColumns(payload,pre);
 
   // 最多 6 轮重试，每轮剥离一批缺失字段
@@ -1756,6 +1786,7 @@ async function upsertCloudRows(key,table,rows){
     }
     // 通用：解析缺失字段并剥离
     var missing=missingCloudColumnsForSchemaError(key,msg);
+    if(key==='fgr'&&missing.indexOf('surplus_meta')>=0)return result;
     if(missing.length){
       _addSkippedCols(key,missing);
       payload=withoutCloudColumns(payload,missing);
@@ -1926,6 +1957,32 @@ async function syncTombstonesAndPurge(){
   }catch(e){console.warn('墓碑应用失败:',e);}
 }
 
+// 用唯一主键续页，避免单次查询行数上限和翻页期间前面记录增删导致的跳行。
+// count 是施加 id 条件后剩余的条数；中途失败时整批作废，不用半张表合并。
+async function readSyncRows(key,table){
+  if(key!=='fgr'&&key!=='fgo'&&key!=='fgi')return _supabaseData.from(table).select('*');
+  var rows=[],after=null;
+  while(true){
+    var query=_supabaseData.from(table).select('*',{count:'exact'});
+    if(after!==null)query=query.gt('id',after);
+    var result=await query.order('id',{ascending:true}).limit(500);
+    if(result.error)return result;
+    var batch=result.data;
+    if(!Array.isArray(batch)||(!batch.length&&result.count>0))throw new Error('库存分页读取不完整');
+    if(!batch.length)break;
+    var last=batch[batch.length-1].id;
+    if(last==null||last===after)throw new Error('库存分页缺少有效主键');
+    rows=rows.concat(batch);
+    if(result.count===batch.length)break;
+    after=last;
+  }
+  return {data:rows,error:null};
+}
+function surplusHistoryLength(roll){
+  var history=roll&&roll.surplusMeta&&roll.surplusMeta.history;
+  return Array.isArray(history)?history.length:0;
+}
+
 async function pullFromSupabase(_quiet){
   if(_testMode) return;
   initSupabase();
@@ -1967,6 +2024,8 @@ async function pullFromSupabase(_quiet){
   for(var key in TABLE_MAP){
     if(localStorage.getItem('gjr5_dirty_'+key) === '1') continue;
     if(pushedKeys.indexOf(key) >= 0) continue;
+    // 页面保存和结余操作都可能在等待网络时完成，旧请求不得回写。
+    var readVersion=_syncVersions[key]||0;
     // 本地优先「软合并」：关键表保留本地权威，但仍把云端新增记录合并进来
     // 旧逻辑：完全跳过 pull → 跨设备同步失效（A 删除/新增 B 看不到）
     // 新逻辑：拉云端 → 比对 → 只补缺、不覆盖；删除靠墓碑独立传播
@@ -1976,29 +2035,43 @@ async function pullFromSupabase(_quiet){
       if(_lfCheck&&_lfCheck.length>0){
         try{
           var _lfTable=TABLE_MAP[key];
-          var _lfRes=await _supabaseData.from(_lfTable).select('*');
+          var _lfRes=await readSyncRows(key,_lfTable);
+          if((_syncVersions[key]||0)!==readVersion||localStorage.getItem('gjr5_dirty_'+key)==='1')continue;
           if(_lfRes.error){
+            recordSyncError(key,_lfRes.error.message);fails.push(_lfTable);
             console.warn('[Sync 软合并] '+key+' 拉取失败，回退跳过：',_lfRes.error.message);
             continue;
           }
+          _lfCheck=DB.load(key)||[];
+          clearSyncError(key);
           var _lfCloud=filterRowsPendingDelete(key,(_lfRes.data||[]).map(snakeToCamel));
-          var _lfLocalIds={};_lfCheck.forEach(function(x){if(x&&x.id)_lfLocalIds[x.id]=true;});
+          var _lfLocalIds=new Map();
+          _lfCheck.forEach(function(x,i){if(x&&x.id)_lfLocalIds.set(x.id,i);});
           var _lfTombs=tombstoneIdsForKey(key);
-          // 云端独有 + 不在墓碑里的记录 = 其他设备新增的记录，要合并到本地
-          var _lfCloudOnly=_lfCloud.filter(function(x){return x&&x.id&&!_lfLocalIds[x.id]&&!_lfTombs[x.id];});
-          if(_lfCloudOnly.length){
-            var _lfMerged=_lfCheck.concat(_lfCloudOnly);
+          var _lfMerged=_lfCheck.slice(),_lfUpdated=0;
+          _lfCloud.forEach(function(row){
+            if(!row||!row.id||_lfTombs[row.id])return;
+            var idx=_lfLocalIds.get(row.id);
+            if(idx===undefined)_lfMerged.push(row);
+            // 结余流水由云端追加，包含撤销后恢复为 in 的操作；普通记录不覆盖。
+            else if(key==='fgr'&&surplusHistoryLength(row)>surplusHistoryLength(_lfCheck[idx])){
+              _lfMerged[idx]=row;
+              _lfUpdated++;
+            }
+          });
+          var _lfAdded=_lfMerged.length-_lfCheck.length;
+          if(_lfAdded||_lfUpdated){
             // 排序保持原有规则
             if(key==='o')_lfMerged.sort(function(a,b){return (a.no||'')<(b.no||'')?1:-1;});
             else if(['c','f','mat','qt','yn'].indexOf(key)>=0)_lfMerged.sort(function(a,b){var an=a.nm||a.name||'';var bn=b.nm||b.name||'';return an<bn?-1:an>bn?1:0;});
             localStorage.setItem('gjr5_'+key,JSON.stringify(_lfMerged));
             DB._c[key]=_lfMerged;
-            loaded+=_lfCloudOnly.length;
-            console.log('[Sync 软合并] '+key+': 本地 '+_lfCheck.length+' + 云端新增 '+_lfCloudOnly.length);
+            loaded+=_lfAdded+_lfUpdated;
+            console.log('[Sync 软合并] '+key+': 云端新增 '+_lfAdded+'，结余更新 '+_lfUpdated);
           } else {
             console.log('[Sync 软合并] '+key+': 本地 '+_lfCheck.length+'，云端无新增');
           }
-        }catch(e){console.warn('[Sync 软合并] '+key+' 异常：',e&&e.message);}
+        }catch(e){recordSyncError(key,e.message);fails.push(_lfTable);console.warn('[Sync 软合并] '+key+' 异常：',e&&e.message);}
         continue;
       }
     }
@@ -2006,7 +2079,8 @@ async function pullFromSupabase(_quiet){
     if(key==='tmb')continue;
     try{
       var table = TABLE_MAP[key];
-      var {data, error} = await _supabaseData.from(table).select('*');
+      var {data, error} = await readSyncRows(key,table);
+      if((_syncVersions[key]||0)!==readVersion||localStorage.getItem('gjr5_dirty_'+key)==='1')continue;
       if(error){ recordSyncError(key,error.message); fails.push(table); continue; }
       clearSyncError(key);
       // ── 安全合并：云端数据 + 本地独有记录（防止推送失败后 pull 覆盖丢失本地新数据）──
@@ -2017,6 +2091,14 @@ async function pullFromSupabase(_quiet){
       if(key === 'o') camelData.sort(function(a,b){ return (a.no||'') < (b.no||'') ? 1 : -1; });
       else if(['c','f','mat','qt','yn'].indexOf(key)>=0) camelData.sort(function(a,b){ var an=a.nm||a.name||''; var bn=b.nm||b.name||''; return an<bn?-1:an>bn?1:0; });
       var _localPre=DB.load(key)||[];
+      if(key==='fgr'&&_localPre.length){
+        // 全量拉取也不能把已完成的送厂、回仓或撤销回退成更短的流水。
+        var localRolls=new Map(_localPre.map(function(r){return [r.id,r];}));
+        camelData=camelData.map(function(r){
+          var local=localRolls.get(r.id);
+          return surplusHistoryLength(local)>surplusHistoryLength(r)?local:r;
+        });
+      }
       var _remSet={};camelData.forEach(function(x){if(x&&x.id)_remSet[x.id]=true;});
       var _pendingDeleteIds=pendingDeleteIdsForKey(key);
       var _localOnly=_localPre.filter(function(x){return x&&x.id&&!_remSet[x.id]&&!_pendingDeleteIds[x.id]&&!_tombIds[x.id];});
@@ -3406,6 +3488,42 @@ function validateRollsAvailableForShipment(rollIds,allRolls){
   });
   return bad;
 }
+// 出货前只读取本次选中的匹，防止另一台设备已转结余、本机仍拿旧库存打印或对账。
+async function checkShipmentStock(ids){
+  var modal=document.querySelector('#ov > .mo');
+  if(!ids.length)return true;
+  if(!modal||modal.inert)return false;
+  if(fgRolls().some(function(r){return ids.includes(r.id)&&/^[胚坯]布?$/.test((r.colorNm||'').trim());})
+    &&!confirm('所选库存含胚布，继续会记为客户交货，并纳入应收对账范围。\n\n如要送厂加工，请取消后选择「转结余」→「送厂加工」。\n确认是销售给客户吗？'))return false;
+  if(!_supabaseData||!isOnline()){
+    return confirm('当前离线，无法核对其他设备的库存变动。请先确认这些布匹未转结余、未送厂、未出货，再继续离线开单。');
+  }
+  modal.inert=true;
+  var button=modal.querySelector('.mf .bp'),label=button.textContent;
+  button.textContent='正在核对库存…';
+  try{
+    var cloud=new Map();
+    for(var i=0;i<ids.length;i+=40){
+      var res=await _supabaseData.from('fg_rolls').select('id,status,out_id,kg,ord_id,vat_no,roll_no,color_nm,m').in('id',ids.slice(i,i+40));
+      if(res.error)throw res.error;
+      (res.data||[]).forEach(function(row){cloud.set(row.id,row);});
+    }
+    if(!modal.isConnected)return false;
+    var local=new Map(fgRolls().map(function(r){return [r.id,r];}));
+    var mismatch=ids.find(function(id){
+      var a=local.get(id),b=cloud.get(id);
+      return !a||!b||a.status!=='in'||a.outId||b.status!=='in'||b.out_id||Number(a.kg)!==Number(b.kg)
+        ||Number(a.m||0)!==Number(b.m||0)||a.ordId!==b.ord_id||(a.vatNo||'')!==(b.vat_no||'')
+        ||String(a.rollNo||'')!==String(b.roll_no||'')||(a.colorNm||'')!==(b.color_nm||'');
+    });
+    if(!mismatch)return true;
+    var row=cloud.get(mismatch);
+    alert('匹 '+(local.get(mismatch)?.rollNo||mismatch)+(row?.status==='surplus'?' 已转结余或送厂。':' 库存已变动或尚未同步。')+'未生成出货单，请同步后重新核对。');
+  }catch(err){
+    alert('暂时无法核对库存，未保存出货单。请稍后再试。\n'+(err.message||String(err)));
+  }finally{modal.inert=false;button.textContent=label;}
+  return false;
+}
 function markDuplicateShipmentVoidNoRestock(rid){
   var list=DB.fgouts||[];
   var r2=list.find(function(x){return x.id===rid;});
@@ -3490,6 +3608,7 @@ function om(el){
 function cm(){var o=document.getElementById('ov');o.classList.add('hidden');o.innerHTML='';window._modalDirty=false;}
 // 防丢数关闭：弹窗内有未保存改动时,点 ×/遮罩/ESC/取消 先确认再关(保存成功走 cm() 不弹)
 function cmSafe(){
+  if(document.querySelector('#ov > .mo')?.inert)return;
   if(window._modalDirty&&!confirm('⚠ 有未保存的内容，确定关闭吗？\n\n点「取消」返回继续编辑，点「确定」放弃改动。'))return;
   cm();
 }
@@ -3880,14 +3999,14 @@ function pgDash(){
 
   // ── 本月出货 + 上月趋势对比 ──
   (function(){
-    var thisM=new Date().toISOString().slice(0,7);
-    var lmDate=new Date();lmDate.setMonth(lmDate.getMonth()-1);
-    var lastM=lmDate.toISOString().slice(0,7);
+    var thisM=fgLocalDate().slice(0,7);
+    var lastM=fgLocalDate(-new Date().getDate()).slice(0,7);
     var allRolls=typeof fgRolls==='function'?fgRolls():[];
     function calcM(m){
-      var outs=(DB.fgouts||[]).filter(function(r){return (r.date||'').startsWith(m);});
+      var outs=(DB.fgouts||[]).filter(function(r){return !fgShipmentVoided(r)&&fgValidOutDate(r.date)&&r.date.startsWith(m);});
       var kg=0,amt=0;
       outs.forEach(function(fgo){
+        if(fgo.isQuick){var quick=calcQuickOutAmount(fgo);kg+=quick.kg;amt+=quick.amt;return;}
         var ord=(DB.orders||[]).find(function(o){return o.id===fgo.ordId;})||{};
         var bpr=parseFloat(ord.unitPr)||0;
         var byM=(String(ord.prUnit||'').toUpperCase().indexOf('M')>=0)||(String(ord.prUnit||'').indexOf('米')>=0);
@@ -3911,13 +4030,13 @@ function pgDash(){
     var mLbl=thisM.replace('-','年')+'月';
     var _showAmt=canSeeFinance(); // 出货金额属财务数据
     var row=document.createElement('div');row.style.cssText='display:grid;grid-template-columns:'+(_showAmt?'1fr 1fr':'1fr')+';gap:10px;margin-bottom:14px';
-    var s1=document.createElement('div');s1.className='st sb';s1.style.cursor='pointer';s1.onclick=function(){go('fgstock');};
+    var s1=document.createElement('div');s1.className='st sb';s1.style.cursor='pointer';s1.onclick=function(){fgShowShipments('month');go('fgstock');};
     s1.innerHTML='<div class="sl">本月出货 KG</div>'
       +'<div class="sv" style="font-size:18px">'+(cur.kg>0?cur.kg.toFixed(1)+' KG':'0 KG')+'</div>'
       +'<div class="ss" style="display:flex;align-items:center;gap:6px"><span>'+mLbl+'·'+cur.cnt+'笔</span>'+(cur.kg>0&&last.kg>0?trendBadge(cur.kg,last.kg):'')+'</div>';
     row.appendChild(s1);
     if(_showAmt){
-      var s2=document.createElement('div');s2.className='st sg';s2.style.cursor='pointer';s2.onclick=function(){go('fgstock');};
+      var s2=document.createElement('div');s2.className='st sg';s2.style.cursor='pointer';s2.onclick=s1.onclick;
       s2.innerHTML='<div class="sl">本月出货金额</div>'
         +'<div class="sv" style="font-size:18px">'+(cur.amt>0?'¥'+Math.round(cur.amt).toLocaleString():'¥0')+'</div>'
         +'<div class="ss" style="display:flex;align-items:center;gap:6px"><span>含税估算</span>'+(cur.amt>0&&last.amt>0?trendBadge(cur.amt,last.amt):'')+'</div>';
@@ -4227,7 +4346,7 @@ function openCustSummary(custId){
   // 汇总计算
   var activeOrds=custOrders.filter(function(o){return o.status!=='completed'&&o.status!=='cancelled'&&!isOrderFullyShipped(o);});
   var shippedOrds=custOrders.filter(function(o){return isOrderFullyShipped(o)||o.status==='completed';});
-  var custRolls=rolls.filter(function(r){return r.custNm===cust.nm;});
+  var custRolls=rolls.filter(function(r){return r.custNm===cust.nm&&r.status!=='surplus';});
   var outRolls=custRolls.filter(function(r){return r.status==='out';});
   var totalInKG=custRolls.reduce(function(s,r){return s+(parseFloat(r.kg)||0);},0);
   var totalOutKG=outRolls.reduce(function(s,r){return s+(parseFloat(r.kg)||0);},0);
@@ -6562,7 +6681,7 @@ function renderOrds(list){
   var today=new Date();today.setHours(0,0,0,0);
   var in7d=new Date(today.getTime()+7*86400000);
 
-  var allRolls=fgRolls();
+  var allRolls=fgRolls().filter(function(r){return r.status!=='surplus';});
   function ordFinKgByColor(oid,colorNm){
     return allRolls.filter(function(r){return r.ordId===oid&&r.colorNm===colorNm;})
       .reduce(function(s,r){return s+(parseFloat(r.kg)||0);},0);
@@ -7450,7 +7569,7 @@ function saveO(id){
       var allRolls=fgRolls();
       var fixedRolls=0;
       allRolls.forEach(function(r){
-        if(r.ordId!==id)return;
+        if(r.ordId!==id||r.status==='surplus')return;
         // 如果疋的颜色名不在订单颜色列表里，尝试用色号匹配修正
         if(ordColorNms.indexOf(r.colorNm)<0){
           var matched=codeToNm[r.colorCode]||codeToNm[r.code];
@@ -11184,25 +11303,30 @@ function printQuot(id){
 // ══ 多色合并送货单 ══
 function openMultiColorSheet(){
   var orders=(DB.orders||[]).filter(function(o){return o.status!=='cancelled';});
-  var rolls=fgRolls();
+  var rolls=fgRolls().map(function(r){return Object.assign({},r);});
   var _mcPrint=null; // bodyFn 内的打印函数引用(供保存回调跨作用域调用,修复青色按钮无反应)
   // 出库：把勾选颜色的在库疋全部出库 + 生成出货记录(fgout)，与登记出货同口径
-  function shipMultiColor(o){
-    var ordId=o.id;var allR=fgRolls();var rollIds=[];
+  function selectedRollIds(ordId){
+    var rollIds=[];
     document.querySelectorAll('.mc-clr-cb:checked').forEach(function(cb){
       var clrNm=cb.dataset.clr;
-      allR.forEach(function(r){if(r.ordId===ordId&&r.colorNm===clrNm&&r.status==='in')rollIds.push(r.id);});
+      rolls.forEach(function(r){if(r.ordId===ordId&&r.colorNm===clrNm&&r.status==='in')rollIds.push(r.id);});
     });
+    return Array.from(new Set(rollIds));
+  }
+  function shipMultiColor(o){
+    var ordId=o.id,allR=fgRolls(),rollIds=selectedRollIds(ordId);
     if(!rollIds.length){alert('没有可出货的在库疋（可能已全部出货）');return null;}
+    if(validateRollsAvailableForShipment(rollIds,allR).length){alert('所选库存已变动，请重新选择');return null;}
     var dup=(typeof findDuplicateShipmentByRollIds==='function')?findDuplicateShipmentByRollIds(rollIds,DB.fgouts||[]):null;
     if(dup){alert('这批疋料已生成送货单 '+(dup.no||'')+'，不能重复出货。');return null;}
-    var date=(document.getElementById('mc-date')||{value:''}).value||tod();
+    var date=fgReadOutDate('mc-date');if(!date)return null;
     var outNo=fgOutNo();
-    var outRec={id:'fgo_'+Date.now(),no:outNo,date:date,ordId:ordId,ordNo:o.no,custNm:o.custNm||'',dlvNo:'',custOrdNo:'',approxM:'',feeNm:'',feeAmt:'',rm:'多色合并送货单',rollIds:rollIds};
+    var outRec={id:'fgo_'+Date.now(),createdAt:new Date().toISOString(),no:outNo,date:date,ordId:ordId,ordNo:o.no,custNm:o.custNm||'',dlvNo:'',custOrdNo:'',approxM:'',feeNm:'',feeAmt:'',rm:'多色合并送货单',rollIds:rollIds};
     var list=DB.fgouts||[];list.push(outRec);DB.fgouts=list;
     rollIds.forEach(function(rid){var r=allR.find(function(x){return x.id===rid;});if(r){r.status='out';r.outId=outRec.id;}});
     saveFgRolls(allR);
-    window._fgLastAction={type:'out',ordId:ordId,ordNo:o.no,custNm:o.custNm||'',ts:Date.now()};window._fgTab='out';
+    fgShowShipments('range',date);
     logAction('登记出货','送货单',outNo,(o.custNm||'')+' 多色合并 '+rollIds.length+'疋');
     return outRec;
   }
@@ -11218,7 +11342,7 @@ function openMultiColorSheet(){
     ordSel.style.cssText='width:100%;padding:7px 10px;border:1.5px solid #BFDBFE;border-radius:6px;font-size:12px;background:#fff;outline:none;cursor:pointer;color:#1E40AF;font-weight:500';
     ordSel.appendChild(new Option('请选择订单',''));
     orders.forEach(function(o){ordSel.appendChild(new Option(o.no+' — '+shortName(o.custNm||''),o.id));});
-    var dateInp=inp('date',new Date().toISOString().slice(0,10),'','date');dateInp.style.borderColor='#BFDBFE';
+    var dateInp=inp('date',fgLocalDate(),'','date');dateInp.style.borderColor='#BFDBFE';
     var unitPrInp=inp('unitPr','','留空不显示金额');
     g1.appendChild(fld('关联订单 *',ordSel));
     g1.appendChild(fld('出货日期',dateInp));
@@ -11300,7 +11424,7 @@ function openMultiColorSheet(){
 
     function printMultiColorSheet(o,noOverride){
       var ordId=o.id;
-      var date=(document.getElementById('mc-date')||{value:''}).value||new Date().toISOString().slice(0,10);
+      var date=fgReadOutDate('mc-date');if(!date)return;
       var unitPr=parseFloat((document.getElementById('mc-unitPr')||{value:''}).value)||0;
       // 送货单号：出货时用实际出货记录号(noOverride)，仅预览时临时生成
       var maxNo=0;(DB.fgouts||[]).forEach(function(x){var n=parseInt((x.no||'').replace(/^[A-Z]*/,''))||0;if(n>maxNo)maxNo=n;});
@@ -11393,12 +11517,13 @@ function openMultiColorSheet(){
     _mcPrint=printMultiColorSheet; // 暴露给保存回调(跨作用域)
 
   // 保存按钮 = 出货并打印：先出库(记入出货记录)，再打印送货单
-  },function(){
+  },async function(){
     var ordId=(document.getElementById('mc-ord')||{value:''}).value;
     var o=orders.find(function(x){return x.id===ordId;});
     if(!o)return alert('请先选择订单');
     if(document.querySelectorAll('.mc-clr-cb:checked').length===0)return alert('请至少勾选一个颜色');
     if(!confirm('确认出货？\n\n勾选颜色的在库疋将全部出库、记入「出货记录」，然后打印送货单。\n（仅预览不出库请用上方橙色按钮）'))return;
+    if(!_testMode&&!await checkShipmentStock(selectedRollIds(ordId)))return;
     var rec=shipMultiColor(o);    // 先出库(标记疋out+生成fgout,拿到正式单号)
     if(!rec)return;
     if(_mcPrint)_mcPrint(o,rec.no); // 再打印,用正式出货记录号(读本地rolls快照仍为在库,展开每卷正常)
@@ -15338,9 +15463,385 @@ function pgYstock(){
 
 // ── 纱线采购详情（只读） ──
 
+function surplusCanWrite(){
+  return !!(_currentUser&&!_currentUser.blocked&&['admin','warehouse','sales'].includes(_currentUser.role));
+}
+// RPC 已在同一事务里写好原匹、成品入库和新匹，更新本机缓存时不再整表上传。
+function cacheSurplusResult(data){
+  var roll=snakeToCamel(data.roll), product=snakeToCamel(data.product), receipt=snakeToCamel(data.receipt);
+  if(!roll||!roll.id||!surplusHistoryLength(roll))throw new Error('云端返回不完整');
+  function merge(key,rows){
+    var list=DB.load(key).slice();
+    rows.forEach(function(row){
+      if(!row||!row.id)return;
+      var idx=list.findIndex(function(x){return x.id===row.id;});
+      if(idx<0)list.push(row);
+      else if(surplusHistoryLength(row)>=surplusHistoryLength(list[idx]))list[idx]=row;
+    });
+    _syncVersions[key]=(_syncVersions[key]||0)+1;
+    DB._c[key]=list;
+    localStorage.setItem(DB.k(key),JSON.stringify(list));
+    try{localStorage.setItem('gjr5_snap_'+key,JSON.stringify(list));localStorage.setItem('gjr5_snap_ts',String(Date.now()));}catch(e){}
+  }
+  merge('fgr',[roll,product]);
+  if(receipt&&receipt.id)merge('fgi',[receipt]);
+  return roll;
+}
+function openSurplusAction(action,r){
+  if(!surplusCanWrite())return alert('当前账号不能操作结余库存');
+  var isNew=action==='register',first=isNew||action==='convert',out=action==='send',receive=action==='receive',finish=action==='finish';
+  var undo=action==='restore'||action==='void';
+  var m=(r&&r.surplusMeta)||{}, history=m.history||[],version=history.length;
+  var rid=isNew?'sur_'+(crypto.randomUUID?crypto.randomUUID():uid()):r.id;
+  var fields={},orders=DB.orders.slice().sort(function(a,b){return String(b.no).localeCompare(a.no);});
+  var title=surplusEventLabel(action),destination=first||action==='move'||out;
+  var hints={
+    register:'仅补录从未入账的布，每次登记一匹。已有库存请到库存台账点「转结余」，避免重复入库。',
+    convert:'沿用原匹号和实重，移入结余台账。请按实物所在地点登记，无需更改销售订单。',
+    send:'整匹交给加工厂，可直接在存放厂开工。确认后生成委外加工送货单，不计入客户出货和应收。',
+    assign:'仅变更这匹布的用途，保留来源订单。选择未分配可取消预留。',
+    move:'记录实际位置变化。存放在加工厂的布仍可分配，开工时再点「送厂加工」。',
+    receive:'每次收一匹成品，按实际耗用扣减在厂余量。入库后请从成品台账单独办理客户出货。',
+    finish:'将剩余在厂布全部收回为一匹半成品，继续在结余台账管理，可再送下一道工序。',
+    return:'剩余未加工的布按台账重量全部退回自仓，保留匹号和用途订单。',
+    restore:'撤回本次分类，原匹恢复到成品台账，可再次用于客户出货。请确认实物已在自仓。',
+    void:'撤销这笔补录，保留操作历史。仅用于纠正误录。'
+  };
+  var modal=buildModal(title+(r?' · '+r.ordNo+' / 匹 '+r.rollNo:''),'',function(body){
+    var hint=document.createElement('div');hint.className='al alb';hint.textContent=hints[action];body.appendChild(hint);
+    if(r){
+      var summary=document.createElement('div');summary.style.cssText='font-size:13px;line-height:1.7;margin:12px 0;font-weight:600;color:#134E4A';
+      summary.textContent=[r.fab,'批次 '+(r.vatNo||'—'),surplusKgText(first?r.kg:m.kg),first?'':(m.factoryNm||'自有仓库'),m.targetNo?'用途 '+m.targetNo:''].filter(Boolean).join('　');
+      body.appendChild(summary);
+    }
+    var grid=document.createElement('div');grid.className='fg2';grid.style.marginTop='10px';body.appendChild(grid);
+    function field(k,label,el,required,wide){
+      fields[k]=el;el.id='sur-'+k;el.required=!!required;el.setAttribute('aria-label',label);
+      var box=fv(label,el,required);box.style.minWidth='0';if(wide)box.classList.add('ff');grid.appendChild(box);
+      return el;
+    }
+    function input(k,label,value,ph,type,required,wide){
+      var el=field(k,label,mkInput('',value||'',ph||'',type||'text'),required,wide);
+      if(type==='number'){el.min='0';el.step='0.001';el.max='999999';}
+      return el;
+    }
+    function orderField(k,label,selected,required){
+      var opts=[{v:'',l:required?'请选择订单':'未分配'}];
+      orders.forEach(function(o){if(k==='sourceId'||o.status!=='cancelled')opts.push({v:o.id,l:[o.no,o.custNm,o.fab].filter(Boolean).join(' · ')});});
+      return field(k,label,mkSelect('',opts,selected||''),required,true);
+    }
+    if(isNew){
+      var source=orderField('sourceId','来源订单','',true);
+      var fabric=input('fab','布类 / 规格','','选择来源订单后自动带入','text',true,true);
+      source.onchange=function(){fabric.value=(orders.find(function(o){return o.id===source.value;})||{}).fab||'';};
+    }
+    var date=input('date','业务日期',fgLocalDate(),'','date',true);
+    date.max=fgLocalDate();date.min=history.length?history[history.length-1].date:'1900-01-01';
+    if(first){
+      field('stage','加工阶段',mkSelect('',['胚布','半成品'],'胚布'),true);
+      input('color','实际颜色（选填）',r&&!/^[胚坯]布?$/.test(r.colorNm)?r.colorNm:'','如原色、本白，不绑定客户颜色');
+      field('reason','结余原因',mkSelect('',['请选择原因','客户减量','生产结余','历史漏登','其他'],'请选择原因'),true);
+      if(isNew){
+        input('vatNo','批次 / 缸号','','可选');
+        input('rollNo','匹号','','填写实际匹号或自编编号','text',true);
+        input('kg','实重（KG）','','','number',true).min='0.001';
+      }
+    }
+    if(destination){
+      var opts=[{v:'',l:'请选择存放位置'}];
+      if(!out)opts.push({v:'own',l:'自有仓库'});
+      DB.facts.slice().sort(function(a,b){return a.nm.localeCompare(b.nm,'zh-CN');}).forEach(function(f){opts.push({v:f.id,l:f.nm});});
+      field('factoryId',out?'接收加工厂':first?'实际存放位置':'调拨到',mkSelect('',opts,out?m.factoryId:''),true,true);
+    }
+    if(out||receive||action==='assign'){
+      var target=orderField('targetId','用途订单',m.targetId,receive);
+      if(out){
+        input('process','加工工序','','如染色、印花、定型','text',true);
+        input('due','预计回货日期','','','date');
+      }
+      if(receive){
+        var colors=field('color','成品颜色',mkSelect('',[],''),true);
+        target.onchange=function(){
+          var order=orders.find(function(o){return o.id===target.value;});
+          colors.replaceChildren(new Option('请选择订单颜色',''));
+          ((order&&order.colors)||[]).forEach(function(c){if(c.nm)colors.add(new Option(c.nm+(c.code?' · '+c.code:''),c.nm));});
+          fields.m.required=!!(order&&/米|M/i.test(order.prUnit||''));
+          fields.m.min=fields.m.required?'0.001':'0';
+        };
+        input('vatNo','成品缸号','','','text',true);
+        input('rollNo','成品匹号','','','text',true);
+        input('m','成品米数','','按米计价必填','number');
+        var usedField=input('consumedKg','本次耗用（KG）',String(m.kg),'可分批收回','number',true);
+        usedField.max=String(m.kg);usedField.min='0.001';
+        target.onchange();
+      }
+    }
+    if(finish)input('color','回仓颜色',m.color,'填写实际颜色');
+    if(receive||finish){
+      input('receivedKg','回仓实重（KG）','','请按实重填写','number',true).min='0.001';
+      if(canSeeFinance())input('fee','加工费（元，仅备查）','','不自动生成应付账款','number').step='0.01';
+      var calc=document.createElement('div');calc.className='ff';calc.style.cssText='color:#0F766E;font-weight:600;font-size:12px';
+      grid.appendChild(calc);
+      function update(){
+        var used=receive?Number(fields.consumedKg.value):Number(m.kg),actual=Number(fields.receivedKg.value);
+        calc.textContent=used>0&&used<=Number(m.kg)?'本次后在厂剩余 '+surplusKgText(m.kg-used)+(actual?'　'+(used>=actual?'损耗 ':'增重 ')+surplusKgText(Math.abs(used-actual)):''):'请核对耗用重量';
+      }
+      if(receive)fields.consumedKg.oninput=update;fields.receivedKg.oninput=update;update();
+    }
+    field('note',undo?'撤销原因':out?'加工要求 / 备注':'备注',mkTA('',''),undo,true);
+  },async function(){
+    var save=modal.querySelector('.mf .bp');
+    if(save.disabled)return;
+    var p={id:rid,action:action,version:version};
+    for(var k in fields){
+      var el=fields[k];
+      if(!el.reportValidity())return;
+      p[k]=el.value.trim();
+      if(el.required&&!p[k]){el.focus();return alert('请填写'+el.getAttribute('aria-label'));}
+    }
+    if(p.reason==='请选择原因')return alert('请选择结余原因');
+    if(p.factoryId==='own')p.factoryId='';
+    if(p.due&&p.due<p.date)return alert('预计回货不能早于送厂日期');
+    if(action==='convert'){
+      p.sourceId=r.ordId;p.kg=r.kg;
+      var live=fgRolls().find(function(x){return x.id===r.id;});
+      if(!live||live.status!=='in'||live.outId||live.retId||live.returned||
+        DB.fgouts.some(function(o){return !fgShipmentVoided(o)&&(o.rollIds||[]).includes(r.id);}))return alert('这匹布已被占用，请核对出货记录或退货记录');
+    }
+    if(isNew&&fgRolls().some(function(x){return x.ordId===p.sourceId&&String(x.rollNo)===p.rollNo&&(x.vatNo||'')===p.vatNo&&x.status!=='voided'&&x.surplusMeta?.phase!=='voided';}))
+      return alert('这个批次和匹号已登记，请在库存台账中查找原匹并转结余。');
+    if(_testMode||!_supabaseData||!isOnline())return alert('结余流转需要联网核对实际库存，请联网后再保存。');
+    if(['fgr','fgi','fgo','o'].some(function(key){return localStorage.getItem('gjr5_dirty_'+key)==='1';}))
+      return alert('本机库存或订单尚未上传，请等同步完成后再保存。如一直未上传，请在工作台查看「刷新前检查」。');
+    if(!confirm('确认'+title+'？\n'+(r?r.ordNo+' · 匹 '+r.rollNo:fields.sourceId.selectedOptions[0].text+' · 匹 '+p.rollNo)+'　'+surplusKgText(p.kg||m.kg)
+      +(destination?'\n'+fields.factoryId.selectedOptions[0].text:'')+(receive?'\n成品 '+p.color+' '+p.receivedKg+' KG，耗用 '+p.consumedKg+' KG':'')+'\n'+hints[action]))return;
+    save.disabled=true;save.textContent='正在核对库存…';modal.inert=true;
+    var committed=false;
+    try{
+      var result=await _supabaseData.rpc('record_surplus_move',{p:p});
+      if(result.error)throw result.error;
+      committed=true;
+      var saved=cacheSurplusResult(result.data);
+      var event=saved.surplusMeta.history.at(-1);
+      logAction(title,'结余布',event.docNo,saved.ordNo+' · 匹 '+saved.rollNo+' · '+(event.factoryNm||'自仓'));
+      if(modal.isConnected){
+        cm();window._fgTab='surplus';window._fgLastAction=null;
+        window._surplusFilter=['stored','processing'].includes(saved.surplusMeta.phase)?'active':'archive';
+        window._surplusQuery='';pgFGStock();
+      }
+      showToast(title+'成功 · '+event.docNo,'success');
+      if(out&&confirm('已登记送厂，是否打印委外加工送货单？'))printSurplusSlip(saved,event);
+    }catch(err){
+      if(committed){if(modal.isConnected)cm();alert('云端已登记，请勿重复录入。请刷新页面核对库存。');}
+      else alert('未能确认保存结果，请核对台账后再试。\n'+(err.message||String(err)));
+    }finally{modal.inert=false;save.disabled=false;save.textContent='确认'+title;}
+  },'确认'+title);
+  om(modal);
+}
+// 结余台账只看当前实物，已收成品、撤回和作废的记录仍可追溯。
+function surplusEventLabel(action){
+  return ({register:'结余入库',convert:'转为结余',move:'调拨',assign:'分配用途',send:'送厂加工',
+    receive:'成品回仓',return:'退回余胚',restore:'撤回转入',void:'撤销登记',finish:'半成品回仓'})[action]||action||'—';
+}
+function surplusKgText(value){
+  return value==null||value===''?'—':Number(Number(value).toFixed(3))+' KG';
+}
+function surplusDocButtons(r,event){
+  var buttons=document.createElement('div');
+  buttons.style.cssText='display:flex;gap:4px;flex-wrap:wrap;margin-top:4px';
+  buttons.appendChild(mkBtn('重打送厂单','bs bsm',function(){printSurplusSlip(r,event);}));
+  buttons.appendChild(mkBtn('复制单号','bs bsm',function(){
+    var no=event.docNo||'';
+    function manual(){prompt('请复制送厂单号',no);}
+    if(!navigator.clipboard||!navigator.clipboard.writeText)return manual();
+    navigator.clipboard.writeText(no).then(function(){showToast('已复制送厂单号','success');},manual);
+  }));
+  return buttons;
+}
+function openSurplusHistory(r){
+  var meta=r.surplusMeta;
+  var modal=buildModal('结余布追溯 · '+(r.ordNo||'无来源订单')+' · '+(r.rollNo||r.id), 'mxl',function(body){
+    var info=document.createElement('div');info.className='al alb';
+    info.textContent=[r.fab||'—','原批次 / 缸号 '+(r.vatNo||'—'),'初始重量 '+surplusKgText(r.kg),'匹号 '+(r.rollNo||r.id)].join('　');
+    body.appendChild(info);
+    var rows=meta.history.slice().reverse().map(function(event){
+      var tr=document.createElement('tr'),notes=[];
+      if(event.reason&&['register','convert'].includes(event.action))notes.push('结余原因 '+event.reason);
+      if(event.process)notes.push(event.process);
+      if(event.due)notes.push('预计回货 '+event.due);
+      if(event.vatNo)notes.push('缸号 '+event.vatNo);
+      if(event.rollNo)notes.push('匹号 '+event.rollNo);
+      if(event.receivedColor)notes.push('收回颜色 '+event.receivedColor);
+      if(event.m)notes.push('米数 '+event.m);
+      if(event.fee!=null&&event.fee!==''&&canSeeFinance())notes.push('加工费 ¥'+event.fee);
+      if(event.note)notes.push(event.note);
+      var qty=[];
+      [['sentKg','送出'],['consumedKg','耗用'],['receivedKg','收回']].forEach(function(pair){
+        if(event[pair[0]]!=null&&event[pair[0]]!=='')qty.push(pair[1]+' '+surplusKgText(event[pair[0]]));
+      });
+      if(event.consumedKg!=null&&event.receivedKg!=null){
+        var loss=event.consumedKg-event.receivedKg;
+        qty.push((loss<0?'增重 ':'损耗 ')+surplusKgText(Math.abs(loss)));
+      }
+      if(!qty.length||event.phase==='processing'&&event.action!=='send')qty.push((qty.length?'在厂剩余 ':'')+surplusKgText(event.kg));
+      var when=event.at?new Date(event.at).toLocaleString('zh-CN',{hour12:false}):'';
+      var place=['receive','return','finish'].includes(event.action)?'自有仓库':event.factoryNm||'自有仓库';
+      tr.innerHTML='<td style="white-space:nowrap">'+esc(event.date)+'<br><b>'+esc(surplusEventLabel(event.action))+'</b></td>'
+        +'<td>'+esc(event.docNo||'—')+'</td>'
+        +'<td>'+esc(event.from&&event.from!==place?event.from+' → ':'')+esc(place)+'<br>'+esc(event.targetNo||'未分配')+'</td>'
+        +'<td>'+esc([event.stage,event.color].filter(Boolean).join(' · '))+'<br>'+qty.map(esc).join('<br>')+'</td>'
+        +'<td style="white-space:pre-wrap;overflow-wrap:anywhere;min-width:100px">'+esc(notes.join('\n')||'—')+'</td>'
+        +'<td>'+esc(event.by||'—')+'<br><small>'+esc(when)+'</small></td>';
+      if(event.action==='send')tr.children[1].appendChild(surplusDocButtons(r,event));
+      return tr;
+    });
+    body.appendChild(buildTable(['业务日期 / 动作','单号','位置 / 用途订单','物料 / 重量','加工及备注','经办人 / 录入时间'],rows));
+  },cm,'关闭');
+  modal.querySelector('.mf').firstElementChild.remove();
+  om(modal);
+}
+function renderSurplusLedger(pg,rolls){
+  var records=rolls.filter(function(r){return r.surplusMeta&&Array.isArray(r.surplusMeta.history)&&r.surplusMeta.history.length;});
+  function latest(r){var h=r.surplusMeta.history;return h[h.length-1];}
+  function bucket(r){
+    var m=r.surplusMeta;
+    if(r.status!=='surplus')return 'archive';
+    if(m.phase==='processing')return 'processing';
+    return m.phase==='stored'?(m.factoryId?'factory':'own'):'archive';
+  }
+  records.sort(function(a,b){return String(latest(b).at||latest(b).date).localeCompare(String(latest(a).at||latest(a).date));});
+  var card=document.createElement('div');card.className='card';pg.appendChild(card);
+  var bar=document.createElement('div');bar.className='ch';bar.style.cssText='flex-wrap:wrap;gap:8px';
+  var title=document.createElement('span');title.className='ct';title.textContent='结余布台账';bar.appendChild(title);
+  var search=mkInput('surplus-query',window._surplusQuery||'','查订单、匹号、缸号、工厂、送厂单号…','search');
+  search.style.cssText='width:285px;max-width:100%';bar.appendChild(search);card.appendChild(bar);
+  var filters=document.createElement('div');filters.style.cssText='display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px';card.appendChild(filters);
+  var list=document.createElement('div');card.appendChild(list);
+  var writable=surplusCanWrite();
+  function draw(){
+    var chosen=window._surplusFilter||'active',q=search.value.trim().toLowerCase();
+    var matches=records.filter(function(r){
+      if(!q)return true;
+      var m=r.surplusMeta,fields=[r.ordNo,r.rollNo,r.vatNo,r.id,r.fab,m.stage,m.color,m.factoryNm,m.targetNo,m.process];
+      m.history.forEach(function(e){fields.push(e.docNo,e.targetNo,e.factoryNm,e.rollNo,e.vatNo,e.color,e.note);});
+      return fields.join(' ').toLowerCase().includes(q);
+    });
+    function inGroup(r,key){return key==='all'||(key==='active'?bucket(r)!=='archive':bucket(r)===key);}
+    filters.innerHTML='';list.innerHTML='';
+    [['active','结余合计'],['own','自仓'],['factory','厂存待用'],['processing','在加工'],['archive','已结案 / 撤销'],['all','全部记录']].forEach(function(pair){
+      var key=pair[0],subset=matches.filter(function(r){return inGroup(r,key);});
+      var label=pair[1]+' '+subset.length+'匹';
+      if(key!=='archive'&&key!=='all')label+=' · '+surplusKgText(subset.reduce(function(n,r){return n+(Number(r.surplusMeta.kg)||0);},0));
+      var button=mkBtn(esc(label),key===chosen?'bp':'bs',function(){window._surplusFilter=key;draw();});
+      button.setAttribute('aria-pressed',String(key===chosen));filters.appendChild(button);
+    });
+    var rows=matches.filter(function(r){return inGroup(r,chosen);}).map(function(r){
+      var m=r.surplusMeta,last=latest(r),group=bucket(r),tr=document.createElement('tr');
+      var status=group==='archive'?({closed:'已结案',restored:'已撤回',voided:'已撤销'}[m.phase]||'历史记录'):
+        group==='processing'?'在加工':group==='factory'?'厂存待用':'自仓';
+      tr.innerHTML='<td><b>'+esc(r.ordNo||'—')+'</b><br>'+esc(r.fab||'—')+'</td>'
+        +'<td>'+esc(m.stage)+' · '+esc(m.color||'—')+'<br><small>匹 '+esc(r.rollNo||r.id)+'　缸 '+esc(r.vatNo||'—')+'</small></td>'
+        +'<td style="white-space:nowrap;font-weight:700">'+esc(group==='archive'?'—':surplusKgText(m.kg))+'</td>'
+        +'<td><span class="bx '+({own:'bxg',factory:'bxb',processing:'bxo',archive:'bxk'}[group])+'">'+esc(status)+'</span> '+esc(m.factoryNm||'')
+        +(group==='processing'?'<br>'+esc(m.process||'')+(m.due?' · 预计 '+esc(m.due):''):'')+'</td>'
+        +'<td>'+esc(m.targetNo||'未分配')+'</td>'
+        +'<td>'+esc(last.date)+' · '+esc(surplusEventLabel(last.action))+'<br><small>'+esc(last.docNo||'')+'</small></td>';
+      var td=document.createElement('td'),actions=document.createElement('div');td.appendChild(actions);tr.appendChild(td);
+      actions.style.cssText='display:flex;flex-wrap:wrap;gap:4px;min-width:170px';
+      function action(key,label,primary){
+        actions.appendChild(mkBtn(label,primary?'bp bsm':'bs bsm',function(){openSurplusAction(key,r);}));
+      }
+      if(writable&&group!=='archive'){
+        if(group==='processing'){
+          action('receive','收成品',true);action('finish','半成品回仓');action('return','退回余胚');
+        }else{
+          action('send','送厂加工',true);action('move','调拨');action('assign','分配订单');
+          if(last.action==='convert')action('restore','撤回转入');
+          if(m.history.length===1&&last.action==='register')action('void','撤销登记');
+        }
+      }
+      actions.appendChild(mkBtn('追溯','bq bsm',function(){openSurplusHistory(r);}));
+      var sent=m.history.slice().reverse().find(function(e){return e.action==='send';});
+      if(sent)td.appendChild(surplusDocButtons(r,sent));
+      return tr;
+    });
+    if(rows.length)list.appendChild(buildTable(['来源订单 / 布类','阶段 / 颜色 / 匹缸号','结余重量','状态 / 存放位置','用途订单','最近操作','操作'],rows));
+    else{
+      var empty=document.createElement('div');empty.style.cssText='text-align:center;color:var(--t3);padding:32px 12px';
+      empty.textContent=q||records.length?'当前筛选下没有结余记录':'暂无结余布。已登记过的布可从库存匹明细转入，无需重复入库。';list.appendChild(empty);
+    }
+  }
+  search.oninput=function(){window._surplusQuery=search.value;draw();};draw();
+}
+function printSurplusSlip(r,event){
+  if(!event||event.action!=='send')return alert('没有可打印的送厂记录');
+  // 送厂重量、接收厂、用途和工序使用发出时快照，后续分批回仓不改变原单。
+  var kg=surplusKgText(event.sentKg!=null?event.sentKg:event.kg);
+  var html='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>委外加工送货单 '+esc(event.docNo)+'</title>'
+    +'<style>@page{size:A4 portrait;margin:15mm}body{font-family:"Microsoft YaHei",sans-serif;color:#111}h1,h2{text-align:center;margin:10px 0}h1{font-size:16pt}h2{font-size:18pt;letter-spacing:4px}.line{display:flex;justify-content:space-between;gap:12px;margin:12px 0}table{width:100%;border-collapse:collapse}td,th{border:1px solid #333;padding:9px 6px;overflow-wrap:anywhere}th{text-align:left;white-space:nowrap}.note{white-space:pre-wrap;min-height:44px}.sign{margin-top:36px}</style></head><body>'
+    +'<h1>'+esc(CO.nm)+'</h1><div style="text-align:center">'+esc(CO.addr)+'　电话 '+esc(CO.tel)+'</div><h2>委外加工送货单</h2>'
+    +'<div class="line"><b>单号 '+esc(event.docNo)+'</b><span>送厂日期 '+esc(event.date)+'</span></div>'
+    +'<table><tr><th>接收加工厂</th><td colspan="3"><b>'+esc(event.factoryNm)+'</b></td></tr>'
+    +'<tr><th>发出地点</th><td>'+esc(event.from||'自仓')+'</td><th>预计回货</th><td>'+esc(event.due||'—')+'</td></tr>'
+    +'<tr><th>来源订单</th><td>'+esc(r.ordNo||'—')+'</td><th>用途订单</th><td>'+esc(event.targetNo||'未分配')+'</td></tr>'
+    +'<tr><th>布类</th><td colspan="3">'+esc(r.fab||'—')+'</td></tr>'
+    +'<tr><th>阶段 / 颜色</th><td>'+esc([event.stage,event.color].filter(Boolean).join(' · '))+'</td><th>委外工序</th><td>'+esc(event.process)+'</td></tr>'
+    +'<tr><th>批次 / 缸号</th><td>'+esc(event.vatNo||r.vatNo||'—')+'</td><th>匹号</th><td>'+esc(event.rollNo||r.rollNo||r.id)+'</td></tr>'
+    +'<tr><th>匹数</th><td>1 匹</td><th>送厂重量</th><td><b>'+esc(kg)+'</b></td></tr>'
+    +'<tr><th>加工要求 / 备注</th><td colspan="3"><div class="note">'+esc(event.note||'')+'</div></td></tr></table>'
+    +'<p>本单用于委外加工交接，布料归委托方所有。请核对匹号、重量并签收。</p>'
+    +'<div class="line sign"><span>制单人 '+esc(event.by||'')+'</span><span>送货人 ______________</span><span>收货人 ______________</span></div>'
+    +'<div class="line"><span>实收重量 __________ KG</span><span>签收日期 __________________</span></div></body></html>';
+  printHTML(html);
+}
 function fgRolls(){return DB.load('fgr')||[];}
 function saveFgRolls(v){DB.save('fgr',v);}
 
+// 同一天优先按建单时间倒序。旧单使用本系统 ID 内的毫秒时间，再以单号兜底。
+function fgShipmentCreated(r){
+  var legacy=String(r.id||'').match(/^fgo_(?:quick_)?(\d{13})(?:_|$)/);
+  return legacy?Number(legacy[1]):(Date.parse(r.createdAt||'')||0);
+}
+function fgShipmentVoided(r){
+  return r.status==='voided'||r.status==='cancelled'||/^(?:true|1)$/i.test(String(r.voided).trim());
+}
+function fgShipmentCompare(a,b){
+  var dateA=fgValidOutDate(a.date)?a.date:'',dateB=fgValidOutDate(b.date)?b.date:'';
+  return Number(fgShipmentVoided(a))-Number(fgShipmentVoided(b))||
+    dateB.localeCompare(dateA)||fgShipmentCreated(b)-fgShipmentCreated(a)||
+    String(b.no||'').localeCompare(String(a.no||''),'zh-CN',{numeric:true});
+}
+function fgShipmentMatchesDate(date,period,from,to){
+  if(period==='invalid')return !fgValidOutDate(date);
+  if(!fgValidOutDate(date))return false;
+  if(period==='today')return date===fgLocalDate();
+  if(period==='yesterday')return date===fgLocalDate(-1);
+  if(period==='range')return date>=from&&date<=to;
+  if(period==='month')return date.startsWith(fgLocalDate().slice(0,7));
+  if(period==='lastMonth')return date.startsWith(fgLocalDate(-new Date().getDate()).slice(0,7));
+  if(period==='year')return date.startsWith(fgLocalDate().slice(0,4));
+  return true;
+}
+function fgShowShipments(period,date){
+  window._fgTab='out';
+  window._fgoutByOrder=false;
+  window._fgoutDate=(date&&date===fgLocalDate())?'today':period;
+  if(date)window._fgoutFrom=window._fgoutTo=date;
+  window._fgoutCust=window._fgoutSrch='';
+  window._fgLastAction=null;
+}
+function fgShipmentTotals(r,rls){
+  if(r.isQuick)return quickOutTotals(r);
+  var kg=0,m=0;
+  rls.forEach(function(x){kg+=parseFloat(x.kg)||0;m+=parseFloat(x.m)||0;});
+  if(!m&&r.approxM)m=parseFloat(String(r.approxM).replace(/[^0-9.]/g,''))||0;
+  return {pcs:rls.length,kg:kg,m:m};
+}
+function fgShipmentGroupKey(r){
+  if(r.ordId)return r.ordId;
+  if(!r.isQuick&&r.ordNo&&r.ordNo!=='—')return r.ordNo;
+  return 'quick:'+encodeURIComponent(r.custNm||'');
+}
 // ── 库存总览页 ──
 
 function pgFGStock(){
@@ -15371,7 +15872,6 @@ function pgFGStock(){
   var thisMonth=now.getFullYear()+'-'+(String(now.getMonth()+1).padStart(2,'0'));
   var lmD=new Date(now.getFullYear(),now.getMonth()-1,1);
   var lastMonth=lmD.getFullYear()+'-'+(String(lmD.getMonth()+1).padStart(2,'0'));
-  var thisYear=String(now.getFullYear());
 
   // ── 核心统计 ──
   var stockRolls=rolls.filter(function(r){return r.status==='in';});
@@ -15392,11 +15892,9 @@ function pgFGStock(){
     if((r.date||'').startsWith(lastMonth))lmInKG+=kg;
   });
   fgouts.forEach(function(r){
-    if(r.voided)return;
+    if(fgShipmentVoided(r)||!fgValidOutDate(r.date))return;
     var rs=rolls.filter(function(x){return (r.rollIds||[]).indexOf(x.id)>=0&&x.status!=='voided';});
-    var kg=rs.reduce(function(s,x){return s+(parseFloat(x.kg)||0);},0);
-    var mm=rs.reduce(function(s,x){return s+(parseFloat(x.m)||0);},0);
-    if(mm===0 && r.approxM){mm=parseFloat(String(r.approxM).replace(/[^0-9.]/g,''))||0;}
+    var totals=fgShipmentTotals(r,rs),kg=totals.kg,mm=totals.m;
     if((r.date||'').startsWith(thisMonth)){mOutKG+=kg;mOutM+=mm;}
     if((r.date||'').startsWith(lastMonth))lmOutKG+=kg;
   });
@@ -15412,15 +15910,15 @@ function pgFGStock(){
   var sr=document.createElement('div');sr.className='sr';
   sr.style.gridTemplateColumns='repeat(4,1fr)';
   var mInCnt=fgins.filter(function(x){return (x.date||'').startsWith(thisMonth)&&x.status!=='voided';}).length;
-  var mOutCnt=fgouts.filter(function(x){return (x.date||'').startsWith(thisMonth)&&!x.voided;}).length;
+  var mOutCnt=fgouts.filter(function(x){return fgValidOutDate(x.date)&&x.date.startsWith(thisMonth)&&!fgShipmentVoided(x);}).length;
   [
-    {lbl:'当前在库',val:stockCount+'匹',sub:fmtKgM(stockKG,stockM)+fmtKgMSub(stockKG,stockM),cls:'sg',badge:'',tab:'stock'},
+    {lbl:'成品在库（不含结余布）',val:stockCount+'匹',sub:fmtKgM(stockKG,stockM)+fmtKgMSub(stockKG,stockM),cls:'sg',badge:'',tab:'stock'},
     {lbl:'本月入库',val:fmtKgM(mInKG,mInM),sub:'共 '+mInCnt+' 批次'+fmtKgMSub(mInKG,mInM),cls:'sb',badge:trendBadge(mInKG,lmInKG),tab:null},
     {lbl:'本月出货',val:fmtKgM(mOutKG,mOutM),sub:'共 '+mOutCnt+' 张'+fmtKgMSub(mOutKG,mOutM),cls:'so',badge:trendBadge(mOutKG,lmOutKG),tab:'out'},
     {lbl:'退货待处理',val:retVatCount?retVatCount+'缸':' — ',sub:returnedRolls.length?returnedRolls.length+'匹待处理':'暂无退货',cls:retVatCount?'sr2':'sg',badge:'',tab:'returned'}
   ].forEach(function(k){
     var st=document.createElement('div');st.className='st '+k.cls;
-    if(k.tab){st.style.cursor='pointer';st.onclick=function(){window._fgTab=k.tab;pgFGStock();};}
+    if(k.tab){st.style.cursor='pointer';st.onclick=function(){if(k.tab==='out')fgShowShipments('month');else window._fgTab=k.tab;pgFGStock();};}
     st.innerHTML='<div class="sl">'+k.lbl+'</div><div class="sv">'+k.val+'</div><div class="ss">'+k.sub+(k.badge?' '+k.badge:'')+'</div>';
     sr.appendChild(st);
   });
@@ -15429,6 +15927,7 @@ function pgFGStock(){
   // ── 快捷操作 ──
   var qc=document.createElement('div');qc.style.cssText='display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap';
   qc.appendChild(mkBtn('＋ 登记入库','btn bp',function(){openFGInM(null);}));
+  if(surplusCanWrite())qc.appendChild(mkBtn('＋ 胚布 / 半成品结余入库','btn bs',function(){openSurplusAction('register');}));
   qc.appendChild(mkBtn('📥 多色合并入库','btn bp',function(){openMultiColorIn();}));
   qc.appendChild(mkBtn('＋ 登记出货','btn bq',function(){openFGOutM(null);}));
   qc.appendChild(mkBtn('⚡ 快速出货（无订单）','btn bs',function(){openQuickOut();}));
@@ -15471,6 +15970,7 @@ function pgFGStock(){
   }
   [['stock','库存台账','#1E3A8A','#EEF2FF','pkg'],
    ['out','出货记录','#1E3A8A','#EEF2FF','out'],
+   ['surplus','结余布 / 送厂加工','#0F766E','#CCFBF1','pkg'],
    ['returned','退货待处理','#B45309','#FFFBEB','undo'],
    ['returns','退货单','#B45309','#FFFBEB','file']
   ].forEach(function(t){
@@ -15495,6 +15995,7 @@ function pgFGStock(){
     tabBar.appendChild(tbtn);
   });
   pg.appendChild(tabBar);
+  if(_fgTab==='surplus'){renderSurplusLedger(pg,rolls);return;}
 
   // ── 定位横幅：入库/出货完成后自动显示 ──
   if(_lastActOk&&_lastAct.ordNo){
@@ -15579,6 +16080,7 @@ function pgFGStock(){
     // ── 按订单分组 ──
     var ordMap={};
     rolls.forEach(function(r){
+      if(r.status==='surplus')return;
       if(r.status==='returned'||r.status==='voided'||r.status==='repaired'||r.status==='written_off'||r.status==='returned_to_supplier')return; // 退回布行的疋已离开本仓,不计入库存台账
       var oid=r.ordId||'__none__';
       if(!ordMap[oid]){
@@ -15745,7 +16247,7 @@ function pgFGStock(){
             e.stopPropagation();
             // 收集该订单所有疋料
             var allR=fgRolls();
-            var ordRolls=allR.filter(function(r){return r.ordId===og2.ordId&&r.status!=='returned'&&r.status!=='voided'&&r.status!=='repaired'&&r.status!=='written_off'&&r.status!=='returned_to_supplier';});
+            var ordRolls=allR.filter(function(r){return r.ordId===og2.ordId&&!isInactiveFgRoll(r);});
             if(!ordRolls.length){showToast('暂无疋料记录','info');return;}
             // 若只有一个颜色/缸号组，直接打开；否则展示所有
             var colorKeys=[...new Set(ordRolls.map(function(r){return (r.ordId||'')+'|'+(r.colorNm||'')+'|'+(r.vatNo||'');}))];
@@ -15826,12 +16328,21 @@ function pgFGStock(){
           opDTd.appendChild(detBtn);
           if(!dEmpty){
             var outDBtn=document.createElement('button');outDBtn.type='button';outDBtn.className='btn bsm bq';
-            outDBtn.style.fontSize='10.5px';outDBtn.textContent='出货';
+            outDBtn.style.fontSize='10.5px';outDBtn.textContent='客户出货';
             outDBtn.onclick=(function(cgk,cg2){return function(e){
               e.stopPropagation();
               openFGOutFromGroup(cgk,cg2);
             };})(cv.rollGroupKey,{ordNo:og.ordNo,colorNm:cv.colorNm,colorCode:cv.colorCode,vatNo:cv.vatNo,ordId:og.ordId,custNm:og.custNm,fab:og.fab,inCount:cv.inCount,inKG:cv.inKG,outCount:cv.outCount,outKG:cv.outKG});
             opDTd.appendChild(outDBtn);
+            if(surplusCanWrite()){
+              var transfer=mkBtn('转结余','bs bsm',function(){
+                var available=fgRolls().filter(function(r){return r.ordId===og.ordId&&r.colorNm===cv.colorNm&&(r.vatNo||'')===cv.vatNo&&r.status==='in';});
+                if(available.length===1)return openSurplusAction('convert',available[0]);
+                openRollList(cv.rollGroupKey,{ordNo:og.ordNo,colorNm:cv.colorNm,vatNo:cv.vatNo},fgRolls());
+                showToast('请选择要转结余的匹号','info');
+              });
+              transfer.style.marginLeft='4px';opDTd.appendChild(transfer);
+            }
           }
           dtr.appendChild(opDTd);
           tbody.appendChild(dtr);
@@ -15851,25 +16362,46 @@ function pgFGStock(){
   } // end tab:stock
 
   // ════════════════════════════════════════════
-  // Tab: 出货记录（按订单分组，可折叠）
+  // Tab: 出货记录（默认逐张送货单，可按订单汇总）
   // ════════════════════════════════════════════
   if(_fgTab==='out'){
     if(!window._fgOutExp)window._fgOutExp={};
     var oc=document.createElement('div');oc.className='card';oc.style.marginTop='12px';
     var och=document.createElement('div');och.className='ch';
-    och.style.cssText='padding:11px 16px;border-bottom:1px solid var(--bd);display:flex;flex-direction:column;gap:8px;background:var(--b3);border-radius:8px 8px 0 0;';
+    och.style.cssText='padding:11px 16px;border-bottom:1px solid var(--bd);display:flex;align-items:stretch;flex-direction:column;gap:8px;background:var(--b3);border-radius:8px 8px 0 0;';
     // 第一行：标题 + 日期筛选 + 展开全部
     var ochR1=document.createElement('div');ochR1.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap';
-    var ochTitle=document.createElement('span');ochTitle.className='ct';ochTitle.textContent='↑ 出货记录（'+fgouts.length+'张）';
+    var ochTitle=document.createElement('span');ochTitle.className='ct';
     var _fgDate=window._fgoutDate||'all';
-    var dtBar=document.createElement('div');dtBar.style.cssText='display:flex;gap:3px;align-items:center;margin-left:auto';
-    [['month','本月'],['lastMonth','上月'],['year','本年'],['all','全部']].forEach(function(d){
+    var _byOrder=!!window._fgoutByOrder;
+    var invalidCount=fgouts.filter(function(r){return !fgValidOutDate(r.date);}).length;
+    var dtBar=document.createElement('div');dtBar.style.cssText='display:flex;gap:3px;align-items:center;flex-wrap:wrap;margin-left:auto';
+    var periods=[['today','今天'],['yesterday','昨天'],['month','本月'],['lastMonth','上月'],['year','本年'],['range','自选日期'],['all','全部']];
+    if(invalidCount||_fgDate==='invalid')periods.push(['invalid','日期异常（'+invalidCount+'）']);
+    periods.forEach(function(d){
       var db=document.createElement('button');db.type='button';db.textContent=d[1];
       var isA2=_fgDate===d[0];
       db.style.cssText='padding:4px 11px;font-size:11.5px;border-radius:5px;border:1.5px solid '+(isA2?'#1E3A8A':'#CBD5E1')+';background:'+(isA2?'#1E3A8A':'#F8FAFC')+';color:'+(isA2?'#fff':'#64748B')+';cursor:pointer;font-weight:'+(isA2?'700':'400')+';transition:all .15s';
-      db.onclick=function(){window._fgoutDate=d[0];pgFGStock();};
+      if(d[0]==='invalid'&&!isA2)db.style.color='#B45309';
+      db.onclick=function(){
+        if(d[0]==='invalid')fgShowShipments('invalid');
+        else window._fgoutDate=d[0];
+        pgFGStock();
+      };
       dtBar.appendChild(db);
     });
+    if(_fgDate==='range'){
+      var rangeStart=mkInput('fgout-from',window._fgoutFrom||fgLocalDate(),'','date');
+      var rangeEnd=mkInput('fgout-to',window._fgoutTo||fgLocalDate(),'','date');
+      rangeStart.setAttribute('aria-label','出货起始日期');rangeEnd.setAttribute('aria-label','出货结束日期');
+      [rangeStart,rangeEnd].forEach(function(el){el.style.cssText='width:132px;padding:4px 6px;font-size:12px';});
+      dtBar.appendChild(rangeStart);dtBar.appendChild(document.createTextNode('至'));dtBar.appendChild(rangeEnd);
+      dtBar.appendChild(mkBtn('查询','bp bsm',function(){
+        if(!fgReadOutDate('fgout-from')||!fgReadOutDate('fgout-to'))return;
+        if(rangeStart.value>rangeEnd.value)return alert('起始日期不能晚于结束日期');
+        window._fgoutFrom=rangeStart.value;window._fgoutTo=rangeEnd.value;pgFGStock();
+      }));
+    }
     // 展开/折叠全部
     var outExpAll=document.createElement('button');outExpAll.type='button';outExpAll.className='btn bs bsm';
     outExpAll.id='fg-out-exp-all';outExpAll.textContent='▶ 展开全部';
@@ -15887,12 +16419,18 @@ function pgFGStock(){
         if(btn)btn.textContent=toExp?'▼':'▶';
       });
     };
-    ochR1.appendChild(ochTitle);ochR1.appendChild(dtBar);ochR1.appendChild(outExpAll);
+    ochR1.appendChild(ochTitle);
+    [['逐单流水',false],['按订单汇总',true]].forEach(function(v){
+      var btn=mkBtn(v[0],(_byOrder===v[1]?'bp':'bs')+' bsm',function(){window._fgoutByOrder=v[1];pgFGStock();});
+      btn.setAttribute('aria-pressed',String(_byOrder===v[1]));ochR1.appendChild(btn);
+    });
+    if(_byOrder)ochR1.appendChild(outExpAll);
+    ochR1.appendChild(dtBar);
     // 第二行：客户筛选 + 搜索
     var ochR2=document.createElement('div');ochR2.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap';
     var custUniq=[...new Set(fgouts.map(function(r){return r.custNm||'';}).filter(Boolean))].sort();
     var _fgCustF=window._fgoutCust||'';
-    var custSel2=document.createElement('select');custSel2.style.cssText='padding:4px 7px;border:1px solid var(--bd);border-radius:4px;font-size:11.5px;min-width:90px';
+    var custSel2=document.createElement('select');custSel2.style.cssText='padding:4px 7px;border:1px solid var(--bd);border-radius:4px;font-size:11.5px;min-width:90px;width:auto;max-width:300px';
     var cAllOpt=document.createElement('option');cAllOpt.value='';cAllOpt.textContent='全部客户';custSel2.appendChild(cAllOpt);
     custUniq.forEach(function(c){var opt=document.createElement('option');opt.value=c;opt.textContent=c;if(_fgCustF===c)opt.selected=true;custSel2.appendChild(opt);});
     custSel2.onchange=function(){window._fgoutCust=this.value;pgFGStock();};
@@ -15911,22 +16449,37 @@ function pgFGStock(){
       setTimeout(function(){var ni=document.getElementById('fgout-srch-inp');if(ni)ni.focus();},0);
     };
     ochR2.appendChild(custSel2);ochR2.appendChild(outSrchInp);
+    ochR2.appendChild(mkBtn('清除筛选','bs bsm',function(){
+      window._fgoutCust=window._fgoutSrch='';window._fgoutDate='all';pgFGStock();
+    }));
+    var fgSummary=document.createElement('span');
+    fgSummary.style.cssText='font-size:12px;color:var(--t2);margin-left:auto';ochR2.appendChild(fgSummary);
     och.appendChild(ochR1);och.appendChild(ochR2);
     oc.appendChild(och);
 
     // ── 过滤 ──
-    var _fgq=(window._fgoutSrch||'').toLowerCase();
+    var _fgq=(window._fgoutSrch||'').trim().toLowerCase();
     var retByOutId={};(DB.fgreturns||[]).forEach(function(ret){if(ret.outId&&ret.status!=='cancelled'){if(!retByOutId[ret.outId])retByOutId[ret.outId]=[];retByOutId[ret.outId].push(ret);}});
-    var filteredOuts=fgouts.slice().filter(function(r){
-      if(_fgDate==='month'&&!(r.date||'').startsWith(thisMonth))return false;
-      if(_fgDate==='lastMonth'&&!(r.date||'').startsWith(lastMonth))return false;
-      if(_fgDate==='year'&&!(r.date||'').startsWith(thisYear))return false;
+    var byRollId=new Map(rolls.map(function(r){return [r.id,r];}));
+    var outRolls=new Map(),outTotals=new Map();
+    var filteredOuts=fgouts.filter(function(r){
+      if(!fgShipmentMatchesDate(r.date,_fgDate,window._fgoutFrom||fgLocalDate(),window._fgoutTo||fgLocalDate()))return false;
       if(_fgCustF&&(r.custNm||'')!==_fgCustF)return false;
-      if(!_fgq)return true;
-      var rls2=rolls.filter(function(x){return (r.rollIds||[]).indexOf(x.id)>=0;});
-      var clrStr=[...new Set(rls2.map(function(x){return x.colorNm||'';}))].join(' ').toLowerCase();
-      return (r.ordNo||'').toLowerCase().includes(_fgq)||(r.custNm||'').toLowerCase().includes(_fgq)||clrStr.includes(_fgq)||(r.no||'').toLowerCase().includes(_fgq);
+      var linked=Array.from(new Set(r.rollIds||[])).map(function(id){return byRollId.get(id);}).filter(Boolean);
+      if(_fgq&&![r.ordNo,r.custNm,r.no,r.dlvNo,r.clr,r.lot].concat(linked.map(function(rl){return rl.colorNm;})).join(' ').toLowerCase().includes(_fgq))return false;
+      outRolls.set(r,linked);outTotals.set(r,fgShipmentTotals(r,linked));
+      return true;
+    }).sort(fgShipmentCompare);
+    var validOuts=filteredOuts.filter(function(r){return !fgShipmentVoided(r)&&fgValidOutDate(r.date);});
+    var resultPcs=0,resultKg=0,resultM=0;
+    validOuts.forEach(function(r){
+      var t=outTotals.get(r);resultPcs+=t.pcs;resultKg+=t.kg;resultM+=t.m;
     });
+    ochTitle.textContent='出货记录（'+filteredOuts.length+'张）';
+    fgSummary.textContent=_fgDate==='invalid'?'日期异常单据单独列出，不计入合计。请按原单核实日期。':
+      (_fgDate==='today'?fgLocalDate()+' · ':_fgDate==='yesterday'?fgLocalDate(-1)+' · ':'')+
+      '有效 '+validOuts.length+' 张 · '+resultPcs+' 匹 · '+resultKg.toFixed(1)+' KG · '+resultM.toFixed(1)+' 米'+
+      (validOuts.length<filteredOuts.length?'（作废单置底，不计入合计）':'');
 
     if(!filteredOuts.length){
       var emDiv2=document.createElement('div');emDiv2.style.cssText='text-align:center;padding:48px 20px;color:var(--t3)';
@@ -15934,35 +16487,34 @@ function pgFGStock(){
       oc.appendChild(emDiv2);
     }else{
       // ── 按订单分组 ──
-      var outOrdMap={};
+      // 流水直接顺序渲染；汇总时沿用已排序的首张有效单作为该组最新日期。
+      var outOrdMap=Object.create(null),outOrdKeys=[];
+      if(!_byOrder){
+        outOrdMap.stream={outs:filteredOuts};outOrdKeys.push('stream');
+      }else{
       filteredOuts.forEach(function(r){
-        var oid=r.ordId||r.ordNo||'__other__';
+        var oid=fgShipmentGroupKey(r);
         if(!outOrdMap[oid]){
+          outOrdKeys.push(oid);
           var ord=orders.find(function(x){return x.id===r.ordId;})||{};
-          var fabStr=ord.fab||'';
+          var fabStr=ord.fab||r.fab||'';
           // 从关联疋料取布类（若订单无）
-          if(!fabStr){var firstRl=rolls.find(function(x){return (r.rollIds||[]).indexOf(x.id)>=0;});if(firstRl)fabStr=firstRl.fab||'';}
+          if(!fabStr){var firstRl=outRolls.get(r)[0];if(firstRl)fabStr=firstRl.fab||'';}
           outOrdMap[oid]={ordNo:r.ordNo||'',ordId:r.ordId||'',custNm:r.custNm||'',fab:fabStr,
-            outs:[],totalKG:0,totalM:0,totalPcs:0,latestDate:'',hasRet:false};
+            outs:[],totalKG:0,totalM:0,totalPcs:0,latestDate:'',hasRet:false,validCount:0};
         }
-        var rls=rolls.filter(function(x){return (r.rollIds||[]).indexOf(x.id)>=0;});
-        var kg=rls.reduce(function(s,x){return s+(parseFloat(x.kg)||0);},0);
-        var mTot=rls.reduce(function(s,x){return s+(parseFloat(x.m)||0);},0);
-        // 没疋数据时尝试用 approxM 字段（自由文本里抽数字）
-        if(mTot===0 && r.approxM){mTot=parseFloat(String(r.approxM).replace(/[^0-9.]/g,''))||0;}
         outOrdMap[oid].outs.push(r);
-        outOrdMap[oid].totalKG+=kg;
-        outOrdMap[oid].totalM+=mTot;
-        outOrdMap[oid].totalPcs+=rls.length;
-        if((r.date||'')>outOrdMap[oid].latestDate)outOrdMap[oid].latestDate=r.date||'';
+        if(outOrdMap[oid].fab&&r.fab&&outOrdMap[oid].fab!==r.fab)outOrdMap[oid].fab='多种布类';
+        if(fgShipmentVoided(r)||!fgValidOutDate(r.date))return;
+        var totals=outTotals.get(r);
+        outOrdMap[oid].validCount++;
+        outOrdMap[oid].totalKG+=totals.kg;
+        outOrdMap[oid].totalM+=totals.m;
+        outOrdMap[oid].totalPcs+=totals.pcs;
+        if(!outOrdMap[oid].latestDate)outOrdMap[oid].latestDate=r.date;
         if(retByOutId&&retByOutId[r.id]&&retByOutId[r.id].length>0)outOrdMap[oid].hasRet=true;
       });
-      // 按最新出货日期倒序
-      var outOrdKeys=Object.keys(outOrdMap);
-      outOrdKeys.sort(function(a,b){
-        var da=outOrdMap[a].latestDate,db=outOrdMap[b].latestDate;
-        return da<db?1:da>db?-1:0;
-      });
+      }
 
       var outWrap=document.createElement('div');outWrap.style.cssText='overflow:auto;max-height:calc(100vh - 320px)';
       var outTbl=document.createElement('table');outTbl.id='fg-out-tbl';
@@ -15970,7 +16522,10 @@ function pgFGStock(){
       // 表头：▶ | 订单号 | 客户 | 布类 | 合计出货 | 送货单数 | 最新日期 | 操作
       var outTh=document.createElement('thead');
       var outThR=document.createElement('tr');
-      [['',26],['订单号',110],['客户',130],['布类',150],['合计出货',110],['单数',60],['最新出货',90],['操作',80]].forEach(function(col){
+      var outColumns=_byOrder
+        ?[['',26],['订单号',110],['客户',130],['布类',150],['合计出货',110],['有效单数',60],['最新有效出货',90],['操作',80]]
+        :[['出货日期 ↓',88],['送货单号',100],['订单号',92],['客户',120],['布类',100],['颜色',65],['色号 / 缸号',90],['出货数量',120],['备注',60],['操作',165]];
+      outColumns.forEach(function(col){
         var th=document.createElement('th');th.textContent=col[0];
         th.style.cssText='position:sticky;top:0;z-index:2;background:#EEECFF;color:#3730A3;font-weight:700;font-size:11px;padding:7px 8px;border:1px solid #C7C4E8;text-align:left;white-space:nowrap;min-width:'+col[1]+'px';
         outThR.appendChild(th);
@@ -15980,7 +16535,8 @@ function pgFGStock(){
 
       outOrdKeys.forEach(function(oid,idx){
         var og=outOrdMap[oid];if(!og)return;
-        var expanded=!!window._fgOutExp[oid];
+        var expanded=!_byOrder||!!window._fgOutExp[oid];
+        if(_byOrder){
         var rowBg=idx%2===0?'#FFFFFF':'#F5F4FF';
         var bdrClr=og.hasRet?'#DC2626':'#818CF8';
 
@@ -15995,8 +16551,8 @@ function pgFGStock(){
           window._fgOutExp[oid]=!isExp;
           var btn=this.querySelector('[data-fgo-exp]');
           if(btn)btn.textContent=window._fgOutExp[oid]?'▼':'▶';
-          outBody.querySelectorAll('[data-fgo-detail="'+oid+'"]').forEach(function(r){
-            r.style.display=window._fgOutExp[oid]?'':'none';
+          outBody.querySelectorAll('[data-fgo-detail]').forEach(function(r){
+            if(r.dataset.fgoDetail===oid)r.style.display=window._fgOutExp[oid]?'':'none';
           });
         };
         function mkOSumTd(html,style){
@@ -16017,8 +16573,8 @@ function pgFGStock(){
         if(og.totalM>0)sumQty+=' / <span style="color:#7C3AED;font-weight:700">'+og.totalM.toFixed(1)+'M</span>';
         if(og.totalKG===0&&og.totalM===0)sumQty+=' / <span style="color:#9CA3AF">—</span>';
         tr.appendChild(mkOSumTd(sumQty));
-        tr.appendChild(mkOSumTd('<span style="color:#6B7280">'+og.outs.length+'张</span>','text-align:center'));
-        tr.appendChild(mkOSumTd('<span style="color:#64748B;font-size:11px">'+esc(og.latestDate)+'</span>'));
+        tr.appendChild(mkOSumTd('<span style="color:#6B7280">'+og.validCount+'张</span>','text-align:center'));
+        tr.appendChild(mkOSumTd('<span style="color:#64748B;font-size:11px">'+esc(og.latestDate||'—')+'</span>'));
         var opSumTd=mkOSumTd('','white-space:nowrap');
         opSumTd.onclick=function(e){e.stopPropagation();};
         var prtAllBtn=document.createElement('button');prtAllBtn.type='button';prtAllBtn.className='btn bsm bs';
@@ -16051,16 +16607,15 @@ function pgFGStock(){
           subThTr.appendChild(th);
         });
         outBody.appendChild(subThTr);
+        }
 
         // 每张送货单
-        og.outs.slice().sort(function(a,b){return (b.date||'')>(a.date||'')?1:(b.date||'')<(a.date||'')?-1:0;}).forEach(function(r,ri){
-          var rls=rolls.filter(function(x){return (r.rollIds||[]).indexOf(x.id)>=0;});
-          var kg=rls.reduce(function(s,x){return s+(parseFloat(x.kg)||0);},0);
-          var mRow=rls.reduce(function(s,x){return s+(parseFloat(x.m)||0);},0);
-          if(mRow===0 && r.approxM){mRow=parseFloat(String(r.approxM).replace(/[^0-9.]/g,''))||0;}
-          var clrNms=[...new Set(rls.map(function(x){return x.colorNm||'';}).filter(Boolean))].join('、');
+        og.outs.forEach(function(r,ri){
+          var rls=outRolls.get(r),totals=outTotals.get(r),kg=totals.kg,mRow=totals.m;
+          var voided=fgShipmentVoided(r);
+          var clrNms=r.clr||[...new Set(rls.map(function(x){return x.colorNm||'';}).filter(Boolean))].join('、');
           var outCodes=[...new Set(rls.map(function(x){return x.colorCode||'';}).filter(Boolean))].join('、');
-          var outVats=[...new Set(rls.map(function(x){return x.vatNo||'';}).filter(Boolean))].join('、');
+          var outVats=r.lot||[...new Set(rls.map(function(x){return x.vatNo||'';}).filter(Boolean))].join('、');
           var hasRetD=retByOutId&&retByOutId[r.id]&&retByOutId[r.id].length>0;
           // 区分"退货"(有实物回仓)与"扣损"(纯扣账不退货)：避免时间久了把扣损误当退货
           var _retsD=(retByOutId&&retByOutId[r.id])?retByOutId[r.id]:[];
@@ -16069,23 +16624,32 @@ function pgFGStock(){
             ?'<span style="margin-left:4px;font-size:9px;background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;padding:1px 4px;border-radius:2px">退货</span>'
             :'<span style="margin-left:4px;font-size:9px;background:#FFFBEB;color:#B45309;border:1px solid #FCD34D;padding:1px 4px;border-radius:2px">扣损</span>'):'';
           var dBg=ri%2===0?'#FAF9FF':'#F3F2FF';
-          if(r.voided)dBg='#f2f2f2';
+          if(voided)dBg='#f2f2f2';
           var dtr=document.createElement('tr');
-          dtr.dataset.fgoDetail=oid;
-          dtr.style.cssText='display:'+(expanded?'':'none')+';background:'+dBg+(hasRetD?';border-left:3px solid #DC2626':'')+(r.voided?';opacity:.6':'');
-          if(!r.voided){dtr.onmouseover=function(){this.style.background='#EDE9FE';};dtr.onmouseout=function(){this.style.background=dBg;};}
+          if(_byOrder)dtr.dataset.fgoDetail=oid;
+          dtr.style.cssText='display:'+(expanded?'':'none')+';background:'+dBg+(hasRetD?';border-left:3px solid #DC2626':'')+(voided?';opacity:.6':'');
+          if(!voided){dtr.onmouseover=function(){this.style.background='#EDE9FE';};dtr.onmouseout=function(){this.style.background=dBg;};}
           function mkDTd2(html,style){
             var td=document.createElement('td');
             td.style.cssText='padding:5px 8px;border-bottom:1px solid #E5E7EB;font-size:11px;vertical-align:middle;'+(style||'');
             td.innerHTML=html;return td;
           }
-          dtr.appendChild(mkDTd2('','width:26px;border-left:3px solid #C4B5FD;background:'+dBg));
-          dtr.appendChild(mkDTd2('<span style="font-family:monospace;font-weight:700;color:'+(r.voided?'#9CA3AF':'#4338CA')+';font-size:10.5px">'+esc(r.no||'')+'</span>'+(r.voided?'<span style="margin-left:4px;font-size:9px;background:#e5e7eb;color:#6b7280;border:1px solid #d1d5db;padding:1px 4px;border-radius:2px">作废</span>':'')+_retBadge));
+          var dateCell=mkDTd2(esc(r.date||'缺失日期'),'white-space:nowrap;color:'+(_fgDate==='invalid'?'#B45309':'#475569'));
+          dtr.appendChild(_byOrder?mkDTd2('','width:26px;border-left:3px solid #C4B5FD;background:'+dBg):dateCell);
+          dtr.appendChild(mkDTd2('<span style="font-family:monospace;font-weight:700;color:'+(voided?'#9CA3AF':'#4338CA')+';font-size:10.5px">'+esc(r.no||'')+'</span>'+(voided?'<span style="margin-left:4px;font-size:9px;background:#e5e7eb;color:#6b7280;border:1px solid #d1d5db;padding:1px 4px;border-radius:2px">作废</span>':'')+_retBadge));
+          if(!_byOrder){
+            var sourceOrd=orders.find(function(x){return x.id===r.ordId;})||{};
+            dtr.appendChild(mkDTd2(esc(r.isQuick?'快速出货':r.ordNo||sourceOrd.no||'—')));
+            dtr.appendChild(mkDTd2(esc(r.custNm||sourceOrd.custNm||'—')));
+            var outFab=r.fab||sourceOrd.fab||(rls[0]&&rls[0].fab)||'—';
+            var fabCell=mkDTd2(esc(outFab),'max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis');
+            fabCell.title=outFab;dtr.appendChild(fabCell);
+          }
           dtr.appendChild(mkDTd2('<span style="color:#374151;font-weight:600">'+esc(clrNms||'—')+'</span>'));
           dtr.appendChild(mkDTd2('<span style="color:#94A3B8;font-family:monospace;font-size:10px">'+(outCodes?esc(outCodes)+' / ':'')+(outVats?esc(outVats):'—')+'</span>'));
-          dtr.appendChild(mkDTd2('<span style="color:#64748B">'+esc(r.date||'')+'</span>'));
+          if(_byOrder)dtr.appendChild(dateCell);
           // 数量列：KG 为 0 但有米数时只显示米数；两者都有则一起显示
-          var dQty='<b>'+rls.length+'匹</b>';
+          var dQty='<b>'+totals.pcs+'匹</b>';
           if(kg>0)dQty+=' / <span style="color:#E67E22">'+kg.toFixed(1)+'KG</span>';
           if(mRow>0)dQty+=' / <span style="color:#7C3AED">'+mRow.toFixed(1)+'M</span>';
           if(kg===0&&mRow===0)dQty+=' / <span style="color:#9CA3AF">—</span>';
@@ -16093,7 +16657,7 @@ function pgFGStock(){
           dtr.appendChild(mkDTd2('<span style="color:#9CA3AF;font-size:10.5px">'+esc(r.rm||'')+'</span>'));
           var opDTd2=mkDTd2('','white-space:nowrap');
           opDTd2.onclick=function(e){e.stopPropagation();};
-          opDTd2.appendChild(mkBtn('编辑','btn bsm bs',function(rid){return function(){
+          if(!voided)opDTd2.appendChild(mkBtn('编辑','btn bsm bs',function(rid){return function(){
             var rec=DB.fgouts.find(function(x){return x.id===rid;});
             if(rec&&rec.isQuick)openQuickOutEdit(rid);else openFGOutEdit(rid);
           };}(r.id)));
@@ -16101,9 +16665,9 @@ function pgFGStock(){
             var rec=DB.fgouts.find(function(x){return x.id===rid;});
             if(rec&&rec.isQuick)printQuickOut(rid);else printFGOut(rid);
           };}(r.id)));
-          if(!hasRetD)opDTd2.appendChild(mkBtn('退货','btn bsm by',function(rid){return function(){openFGReturn(rid);};}(r.id)));
-          if(!r.voided&&findDuplicateShipmentKeeper(r))opDTd2.appendChild(mkBtn('重复作废','btn bsm brd',function(rid){return function(){markDuplicateShipmentVoidNoRestock(rid);};}(r.id)));
-          if(!r.voided)opDTd2.appendChild(mkBtn('作废','btn bsm br',(function(rid,rSnap,rlsSnap,totKGSnap,totMSnap){return function(){
+          if(!voided&&!hasRetD)opDTd2.appendChild(mkBtn('退货','btn bsm by',function(rid){return function(){openFGReturn(rid);};}(r.id)));
+          if(!voided&&findDuplicateShipmentKeeper(r))opDTd2.appendChild(mkBtn('重复作废','btn bsm brd',function(rid){return function(){markDuplicateShipmentVoidNoRestock(rid);};}(r.id)));
+          if(!voided)opDTd2.appendChild(mkBtn('作废','btn bsm br',(function(rid,rSnap,rlsSnap,totKGSnap,totMSnap){return function(){
             if(rSnap&&rSnap.arecId)return alert('此出货单已关联对账单，请先到对账单页面移除后再作废。');
             var _ov2=document.createElement('div');
             _ov2.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99999;display:flex;align-items:center;justify-content:center';
@@ -16135,14 +16699,19 @@ function pgFGStock(){
             document.getElementById('_del_confirm2').onclick=function(){
               _closeD();
               var r2=DB.fgouts.find(function(x){return x.id===rid;});
-              if(r2)(r2.rollIds||[]).forEach(function(rlid){
-                var allR=fgRolls();var rl=allR.find(function(x){return x.id===rlid;});
-                if(rl){rl.status='in';rl.outId='';saveFgRolls(allR);}
-              });
+              if(!r2||r2!==rSnap||fgShipmentVoided(r2)||r2.arecId||
+                (DB.arecs||[]).some(function(a){return a.status!=='voided'&&(a.outIds||[]).includes(rid);}))
+                return alert('送货单已变更或已关联对账单，请重新核对。');
+              var allR=fgRolls(),toRestore=(r2.rollIds||[]).map(function(id){return allR.find(function(rl){return rl.id===id;});});
+              if(toRestore.some(function(rl){return !rl||rl.status!=='out'||rl.outId!==rid;})||
+                (DB.fgreturns||[]).some(function(ret){return ret.outId===rid&&ret.status!=='voided'&&ret.status!=='cancelled';}))
+                return alert('布匹已变更或存在退货、扣损记录，不能直接作废回仓。请先核对库存和关联单据。');
+              toRestore.forEach(function(rl){rl.status='in';rl.outId='';});
+              if(toRestore.length)saveFgRolls(allR);
               r2.voided=true;DB.save('fgo',DB.fgouts);
               pgFGStock();showToast('已作废，库存已恢复','success');
             };
-          };}(r.id, r, rls.length, kg, mRow))));
+          };}(r.id, r, totals.pcs, kg, mRow))));
           dtr.appendChild(opDTd2);
           outBody.appendChild(dtr);
         });
@@ -16151,9 +16720,8 @@ function pgFGStock(){
       outTbl.appendChild(outBody);outWrap.appendChild(outTbl);oc.appendChild(outWrap);
     }
     var outInfo=document.createElement('div');outInfo.style.cssText='font-size:10.5px;color:var(--t3);padding:5px 10px';
-    var outInfoTxt='共 '+fgouts.length+' 张出货记录';
-    if(_fgq||_fgDate!=='all'||_fgCustF)outInfoTxt+=' · 当前筛选 '+filteredOuts.length+'张 / '+Object.keys(outOrdMap||{}).length+'张订单';
-    outInfoTxt+=' · 点击行展开送货单明细';
+    var outInfoTxt='共 '+fgouts.length+' 张出货记录'+(invalidCount?'（其中 '+invalidCount+' 张日期异常，单独列示）':'');
+    outInfoTxt+=_byOrder?' · 点击行展开送货单明细，无订单的快速出货按客户汇总':' · 按出货日期由新到旧排列，同日按建单时间或单号倒序';
     outInfo.textContent=outInfoTxt;
     oc.appendChild(outInfo);
     pg.appendChild(oc);
@@ -16555,7 +17123,7 @@ function openFGOutEdit(outId){
 
     // 可编辑字段
     var fg=document.createElement('div');fg.className='fg';
-    fg.appendChild(fv('出货日期',mkInput('fge-date',r.date||new Date().toISOString().slice(0,10),'','date')));
+    fg.appendChild(fv('出货日期',mkInput('fge-date',r.date||'','','date')));
     fg.appendChild(fv('约米数',mkInput('fge-m',r.approxM||'','如：约143米左右')));
     fg.appendChild(fv('附加费说明',mkInput('fge-feeNm',r.feeNm||'','如：小缸费')));
     fg.appendChild(fv('附加金额（元）',mkInput('fge-feeAmt',r.feeAmt||'','如：300')));
@@ -16612,9 +17180,24 @@ function openFGOutEdit(outId){
       body.appendChild(sec2);
     }
 
-  },function(){
+  },async function(){
+    // 打开窗口后库存可能变化。先复核所有疋，避免把已转结余的布重新卖给客户。
+    var addCbs=document.querySelectorAll('.fge-in-cb:checked');
+    var retractCbs=document.querySelectorAll('.fge-out-cb:checked');
+    if(!_testMode&&addCbs.length&&!await checkShipmentStock(Array.from(addCbs,function(cb){return cb.value;})))return;
+    var cur=fgRolls();
+    if(arOutIsVoided(r)||DB.fgouts.find(function(x){return x.id===outId;})!==r){
+      return alert('出货单已变更，请重新打开后再修改。');
+    }
+    var stale=validateRollsAvailableForShipment(Array.from(addCbs,function(cb){return cb.value;}),cur);
+    if(stale.length)return alert('以下疋料不能补入出货单：\n'+stale.join('\n'));
+    if(Array.from(retractCbs).some(function(cb){
+      var rl=cur.find(function(x){return x.id===cb.value;});
+      return !rl||rl.status!=='out'||rl.outId!==outId;
+    }))return alert('勾选撤回的疋已不在本张出货单中，请重新核对。');
     // 保存字段
-    r.date=(document.getElementById('fge-date')||{value:''}).value||r.date;
+    var editedDate=fgReadOutDate('fge-date');if(!editedDate)return;
+    r.date=editedDate;
     r.approxM=(document.getElementById('fge-m')||{value:''}).value;
     r.feeNm=(document.getElementById('fge-feeNm')||{value:''}).value;
     r.feeAmt=(document.getElementById('fge-feeAmt')||{value:''}).value;
@@ -16622,10 +17205,7 @@ function openFGOutEdit(outId){
     r.custOrdNo=(document.getElementById('fge-cono')||{value:''}).value;
     r.rm=(document.getElementById('fge-rm')||{value:''}).value;
 
-    var cur=fgRolls();
-
     // 撤回被勾选的疋
-    var retractCbs=document.querySelectorAll('.fge-out-cb:checked');
     retractCbs.forEach(function(cb){
       var rl=cur.find(function(x){return x.id===cb.value;});
       if(rl){rl.status='in';rl.outId='';}
@@ -16633,7 +17213,6 @@ function openFGOutEdit(outId){
     });
 
     // 补勾新疋
-    var addCbs=document.querySelectorAll('.fge-in-cb:checked');
     addCbs.forEach(function(cb){
       var rl=cur.find(function(x){return x.id===cb.value;});
       if(rl){rl.status='out';rl.outId=outId;}
@@ -16670,7 +17249,7 @@ function openFGOutFromGroup(k,grp){
     body.appendChild(infoDiv);
     // 表单字段
     var fg=document.createElement('div');fg.className='fg';
-    fg.appendChild(fv('出货日期',mkInput('fgo2-date',new Date().toISOString().slice(0,10),'','date')));
+    fg.appendChild(fv('出货日期',mkInput('fgo2-date',fgLocalDate(),'','date')));
     fg.appendChild(fv('客户送货单号',mkInput('fgo2-dlv','','可选')));
     fg.appendChild(fv('客户订单号',mkInput('fgo2-cono','','如：OM-NK001（此单专用）')));
     fg.appendChild(fv('约米数（可选）',mkInput('fgo2-m','','如：约143米左右')));
@@ -16715,16 +17294,17 @@ function openFGOutFromGroup(k,grp){
       }
     }
     updateSt();
-  },function(){
+  },async function(){
     var selCbs=document.querySelectorAll('.fgo2-cb:checked');
     if(!selCbs.length)return alert('请勾选要出货的疋');
-    var date=(document.getElementById('fgo2-date')||{value:''}).value;
+    var date=fgReadOutDate('fgo2-date');if(!date)return;
     var dlvNo=(document.getElementById('fgo2-dlv')||{value:''}).value;
     var approxM=(document.getElementById('fgo2-m')||{value:''}).value;
     var feeNm=(document.getElementById('fgo2-feeNm')||{value:''}).value;
     var feeAmt=(document.getElementById('fgo2-feeAmt')||{value:''}).value;
     var rm=(document.getElementById('fgo2-rm')||{value:''}).value;
     var rollIds=[];selCbs.forEach(function(cb){rollIds.push(cb.value);});
+    if(!_testMode&&!await checkShipmentStock(rollIds))return;
     var allR=fgRolls();
     var stale=validateRollsAvailableForShipment(rollIds,allR);
     if(stale.length)return alert('以下疋料已不在库存，不能重复出货：\n'+stale.join('\n'));
@@ -16732,11 +17312,11 @@ function openFGOutFromGroup(k,grp){
     if(dup)return alert('这批疋料已生成送货单 '+(dup.no||'')+'，不能重复出货。');
     var outNo=fgOutNo();
     var custOrdNo=(document.getElementById('fgo2-cono')||{value:''}).value;
-    var outRec={id:'fgo_'+Date.now(),no:outNo,date:date,ordId:grp.ordId,ordNo:grp.ordNo,custNm:grp.custNm,dlvNo:dlvNo,custOrdNo:custOrdNo,approxM:approxM,feeNm:feeNm,feeAmt:feeAmt,rm:rm,rollIds:rollIds};
+    var outRec={id:'fgo_'+Date.now(),createdAt:new Date().toISOString(),no:outNo,date:date,ordId:grp.ordId,ordNo:grp.ordNo,custNm:grp.custNm,dlvNo:dlvNo,custOrdNo:custOrdNo,approxM:approxM,feeNm:feeNm,feeAmt:feeAmt,rm:rm,rollIds:rollIds};
     var list=DB.fgouts||[];list.push(outRec);DB.fgouts=list;
     rollIds.forEach(function(rid){var r=allR.find(function(x){return x.id===rid;});if(r){r.status='out';r.outId=outRec.id;}});
     saveFgRolls(allR);
-    window._fgLastAction={type:'out',ordId:grp.ordId,ordNo:grp.ordNo,custNm:grp.custNm||'',ts:Date.now()};window._fgTab='out';
+    fgShowShipments('range',date);
     logAction('登记出货','送货单',outNo,(grp.custNm||'')+' '+(grp.colorNm||'')+' '+rollIds.length+'疋');
     cm();pgFGStock();showToast('出货登记完成！'+outNo,'success');
     if(confirm('出货登记完成！是否立即打印送货单？'))printFGOut(outRec.id);
@@ -16746,10 +17326,13 @@ function openFGOutFromGroup(k,grp){
 
 // ── 点击查看某缸匹明细 ──
 
+function isSurplusProduct(r){
+  return !!(r&&String(r.id).startsWith('wrr_')&&String(r.inId).startsWith('wri_'));
+}
 function openRollList(k,grp,rolls){
   if(!grp||!rolls){alert('无法获取匹明细数据');return;}
   var grpRolls=rolls.filter(function(r){
-    return (r.ordId||'')+'|'+(r.colorNm||'')+'|'+(r.vatNo||'')===k;
+    return r.status!=='surplus'&&(r.ordId||'')+'|'+(r.colorNm||'')+'|'+(r.vatNo||'')===k;
   });
   var modal=buildModal('匹明细 — '+grp.ordNo+' · '+grp.colorNm+' 缸:'+grp.vatNo,'mxl',function(body){
     var tbl=document.createElement('table');
@@ -16785,7 +17368,15 @@ function openRollList(k,grp,rolls){
           '<td style="padding:6px 10px;font-size:10.5px;color:var(--t3)">'+esc(r.rm||'')+'</td>'+
           '<td style="padding:6px 10px;text-align:center">'+(r.status==='in'?'<button type="button" class="btn bsm bs" style="font-size:10.5px">✏️ 修改</button>':r.status==='out'?'<button type="button" class="btn bsm" style="font-size:10.5px;background:#FEF3C7;color:#92400E;border:1px solid #F59E0B">🔑 修改重量</button>':'')+'</td>';
         if(r.status==='in'||r.status==='out'){
-          tr.querySelector('button').onclick=renderEdit;
+          if(isSurplusProduct(r)){
+            var ref=rolls.find(function(src){return surplusHasRef(src,'outputId',r.id);});
+            var edit=tr.querySelector('button');
+            edit.textContent='委外回仓 · 追溯';
+            edit.onclick=function(){if(ref)openSurplusHistory(ref);else alert('请同步库存后查看委外回仓来源');};
+          }else tr.querySelector('button').onclick=renderEdit;
+          if(r.status==='in'&&surplusCanWrite()){
+            tr.lastElementChild.appendChild(mkBtn('转结余','bs bsm',function(){openSurplusAction('convert',r);}));
+          }
         }
         // 修改后更新合计行
         var totKGnow=grpRolls.reduce(function(s,x){return s+(parseFloat(x.kg)||0);},0);
@@ -16817,6 +17408,7 @@ function openRollList(k,grp,rolls){
             var allR=fgRolls();
             var roll=allR.find(function(x){return x.id===r.id;});
             if(!roll){showToast('找不到该疋记录','error');return;}
+            if(isSurplusProduct(roll)||roll.status!==r.status||!['in','out'].includes(roll.status))return alert('这匹布已变动或属于委外回仓，请重新核对。');
             var oldKg=roll.kg;
             roll.kg=nkg;if(nm)roll.m=nm;roll.rm=nrm;
             r.kg=nkg;r.m=nm;r.rm=nrm; // 更新本地引用，合计行刷新用
@@ -16889,7 +17481,12 @@ function openRollList(k,grp,rolls){
     }
 
     // ── 撤销入库区（三重保护：密码+原因+软删除留痕）──
-    var inRolls=grpRolls.filter(function(r){return r.status==='in';});
+    var inRolls=grpRolls.filter(function(r){return r.status==='in'&&!isSurplusProduct(r);});
+    if(grpRolls.some(isSurplusProduct)){
+      var notice=document.createElement('div');notice.className='al alb';
+      notice.textContent='委外回仓匹已关联原布耗用，不参与普通重量修改或整批撤销。可点击「委外回仓 · 追溯」核对。';
+      body.appendChild(notice);
+    }
     if(inRolls.length>0){
       var vd=document.createElement('div');
       vd.style.cssText='margin-top:14px;padding:12px 14px;background:#FEF2F2;border-radius:8px;border:1px solid #FECACA';
@@ -16907,6 +17504,10 @@ function openRollList(k,grp,rolls){
           var now=new Date().toISOString();
           var allR=fgRolls();
           var inIdSet={};
+          if(inRolls.some(function(r){
+            var live=allR.find(function(x){return x.id===r.id;});
+            return !live||live.inId!==r.inId||live.status!=='in'||live.outId||isSurplusProduct(live);
+          }))return alert('库存已变动，未撤销入库。请重新核对。');
           inRolls.forEach(function(r){inIdSet[r.inId||'']=true;});
           // 软删除：标记 voided，保留记录
           allR.forEach(function(r){
@@ -16968,7 +17569,7 @@ function openFGInM(id){
       // 以实际入库疋料记录判断，而非 clrStatus 字段
       // clrStatus='finished' 只代表生产状态，不代表已登记入库
       var cs=o.colors||[];if(!cs.length)return false;
-      var ordRolls=_getFgiRolls().filter(function(r){return r.ordId===o.id&&r.status!=='returned';});
+      var ordRolls=_getFgiRolls().filter(function(r){return r.ordId===o.id&&!isInactiveFgRoll(r);});
       if(!ordRolls.length)return false;  // 完全没有入库记录 → 未入库
       return cs.every(function(c){return ordRolls.some(function(r){return r.colorNm===c.nm;});});
     }
@@ -17285,7 +17886,7 @@ function openFGInM(id){
       // 找已有入库记录的颜色
       var existRolls=fgRolls();
       var hasStockClrs={};
-      existRolls.forEach(function(r){if(r.ordId===ordId)hasStockClrs[r.colorNm]=true;});
+      existRolls.forEach(function(r){if(r.ordId===ordId&&!isInactiveFgRoll(r))hasStockClrs[r.colorNm]=true;});
       // 填颜色选项：未入库排前，已入库排后加✓标记
       colorSel.appendChild(new Option('请选择颜色',''));
       var noStock=[];var hasStock=[];
@@ -17501,7 +18102,8 @@ function openQuickOutEdit(id){
     custSel.style.cssText='width:100%;padding:7px 10px;border:1.5px solid #BFDBFE;border-radius:6px;font-size:12px;background:#fff;outline:none;cursor:pointer;color:#1E40AF;font-weight:500';
     custs.forEach(function(c){var opt=new Option(c.nm,c.nm);if(r.custNm===c.nm)opt.selected=true;custSel.appendChild(opt);});
     g1.appendChild(mF('客户',custSel));
-    g1.appendChild(mF('出货日期',mI('date','',r.date)));
+    var dateInput=mI('date','',r.date);dateInput.type='date';
+    g1.appendChild(mF('出货日期',dateInput));
     g1.appendChild(mF('客户款号',mI('custNo','可选',r.custNo)));
     zone1.appendChild(g1);body.appendChild(zone1);
 
@@ -17591,8 +18193,9 @@ function openQuickOutEdit(id){
       if(kg>0||m)pcsData.push({piNo:pi,kg:kg,meter:m});
     });
     if(!pcsData.length)return alert('请至少填写一疋的数据');
+    var editedDate=fgReadOutDate('qoe-date');if(!editedDate)return;
     r.custNm=(document.getElementById('qoe-cust')||{value:r.custNm}).value;
-    r.date=(document.getElementById('qoe-date')||{value:r.date}).value;
+    r.date=editedDate;
     r.custNo=(document.getElementById('qoe-custNo')||{value:''}).value;
     r.fab=(document.getElementById('qoe-fab')||{value:''}).value;
     r.clr=(document.getElementById('qoe-clr')||{value:''}).value;
@@ -17629,7 +18232,6 @@ function openQuickOutEdit(id){
 
 function openQuickOut(){
   var custs=DB.custs||[];
-  var fgoutsDB=DB.fgouts||[];  // ★ 修复：保存回调需要此变量
   var modal=buildModal('⚡ 快速出货（无订单）','mlg',function(body){
     body.style.cssText='padding:16px;display:flex;flex-direction:column;gap:12px';
 
@@ -17649,7 +18251,8 @@ function openQuickOut(){
     custSel.appendChild(new Option('请选择客户',''));
     custs.forEach(function(c){custSel.appendChild(new Option(c.nm,c.nm));});
     g1.appendChild(mF('客户 *',custSel));
-    g1.appendChild(mF('出货日期',mI('date','',new Date().toISOString().slice(0,10))));
+    var dateInput=mI('date','',fgLocalDate());dateInput.type='date';
+    g1.appendChild(mF('出货日期',dateInput));
     g1.appendChild(mF('客户款号',mI('custNo','可选')));
     zone1.appendChild(g1);
     body.appendChild(zone1);
@@ -17786,12 +18389,13 @@ function openQuickOut(){
     if(!pcsData.length)return alert('请至少填写一疋的数据（KG或米数）');
 
     // 生成出货单号（复用统一函数）
+    var date=fgReadOutDate('qo-date');if(!date)return;
     var newNo=fgOutNo();
 
     var outRec={
       id:'fgo_quick_'+Date.now(),
       no:newNo,
-      date:(document.getElementById('qo-date')||{value:yStr+'-01-01'}).value,
+      createdAt:new Date().toISOString(),date:date,
       custNm:custNm,
       ordNo:'—',// 无订单
       isQuick:true,// 快速出货标记
@@ -17810,9 +18414,11 @@ function openQuickOut(){
       rollIds:[]
     };
 
+    var fgoutsDB=DB.fgouts||[];
     fgoutsDB.push(outRec);
     DB.fgouts=fgoutsDB;
     cm();
+    fgShowShipments('range',date);
     pgFGStock();
     // ★ 用自定义弹窗替代 confirm()——避免浏览器把 window.open 判定为非用户操作而拦截
     var _sid=outRec.id,_sno=newNo;
@@ -18436,7 +19042,7 @@ function openFGOutM(id){
     var hdrDiv=document.createElement('div');hdrDiv.className='fg';
     var ordSel=mkSearchableSelect('fgo-ord',ords.map(function(o){return{v:o.id,l:o.no+' | '+shortName(o.custNm||'')+(o.fab?' | '+o.fab:'')+(o.colors&&o.colors.length?' ('+o.colors.length+'色)':'')};}),'','输入订单号/客户名搜索');
     hdrDiv.appendChild(fv('关联订单',ordSel));
-    hdrDiv.appendChild(fv('出货日期',mkInput('fgo-date',new Date().toISOString().slice(0,10),'','date')));
+    hdrDiv.appendChild(fv('出货日期',mkInput('fgo-date',fgLocalDate(),'','date')));
     hdrDiv.appendChild(fv('客户送货单号',mkInput('fgo-dlv','','客户单号（可选）')));
     hdrDiv.appendChild(fv('约米数（可选）',mkInput('fgo-m','','如：约143米左右')));
     hdrDiv.appendChild(fv('附加费说明',mkInput('fgo-feeNm','','如：小缸费（无则留空）')));
@@ -18523,18 +19129,19 @@ function openFGOutM(id){
     }
     window._updateFGOutStats=updateFGOutStats;
 
-  },function(){
+  },async function(){
     var ordId=(document.getElementById('fgo-ord')||{value:''}).value;
     var o=ords.find(function(x){return x.id===ordId;});
     if(!ordId||!o)return alert('请选择订单');
     var selCbs=document.querySelectorAll('.fgo-roll-cb:checked');
     if(!selCbs.length)return alert('请勾选要出货的疋');
-    var date=(document.getElementById('fgo-date')||{value:''}).value;
+    var date=fgReadOutDate('fgo-date');if(!date)return;
     var dlvNo=(document.getElementById('fgo-dlv')||{value:''}).value;
     var approxM=(document.getElementById('fgo-m')||{value:''}).value;
     var feeNm=(document.getElementById('fgo-feeNm')||{value:''}).value;
     var feeAmt=(document.getElementById('fgo-feeAmt')||{value:''}).value;
     var rm=(document.getElementById('fgo-rm')||{value:''}).value;
+    if(!_testMode&&!await checkShipmentStock(Array.from(selCbs,function(cb){return cb.value;})))return;
     var allRolls=fgRolls();
     var fgoGroupsByKey=[];
     selCbs.forEach(function(cb){
@@ -18565,7 +19172,7 @@ function openFGOutM(id){
     fgoGroupsByKey.forEach(function(g,idx){
       var outNo=fgOutNoFromList(list);
       var groupRollIds=g.rolls.map(function(r){return r.id;});
-      var outRec={id:'fgo_'+Date.now()+'_'+idx,no:outNo,date:date,ordId:ordId,ordNo:o.no,custNm:o.custNm||'',dlvNo:dlvNo,approxM:approxM,feeNm:feeNm,feeAmt:feeAmt,rm:rm,rollIds:groupRollIds};
+      var outRec={id:'fgo_'+Date.now()+'_'+idx,createdAt:new Date().toISOString(),no:outNo,date:date,ordId:ordId,ordNo:o.no,custNm:o.custNm||'',dlvNo:dlvNo,approxM:approxM,feeNm:feeNm,feeAmt:feeAmt,rm:rm,rollIds:groupRollIds};
       list.push(outRec);
       createdOutIds.push(outRec.id);
       createdNos.push(outNo);
@@ -18578,6 +19185,7 @@ function openFGOutM(id){
     saveFgRolls(allRolls);
 
     // Print prompt
+    fgShowShipments('range',date);
     cm();pgFGStock();
     showToast('出货登记完成！'+createdNos.join('、'),'success');
     if(confirm('出货登记完成！共 '+createdOutIds.length+' 张送货单，是否立即打印？')){

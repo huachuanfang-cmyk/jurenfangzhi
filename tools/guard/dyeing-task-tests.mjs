@@ -36,7 +36,8 @@ test('dyeing print prefers document color-code override over sales order code', 
   mustText("mkInput('dvc-'+i,savedVatCode[i]||c.code)", 'dyeing color-code input restores saved override');
   must(/var savedCode=savedVatCode\[i\]\|\|'';/, 'saved dyeing color-code fallback');
   must(/code:\(domCode\|\|savedCode\|\|liveCode\)/, 'print prefers manual document color code');
-  mustText("vatCode:(function(){var a=[];for(var vi=0;vi<20;vi++){var el=document.getElementById('dvc-'+vi);a.push(el?el.value:'');}while(a.length&&!a[a.length-1])a.pop();return a;})(),", 'save dyeing color-code overrides');
+  // dyeing-workflow-tests.mjs also opens the form, saves row 21 and reads it back.
+  mustText("vatCode:vatValues('dvc-')", 'save dyeing color-code overrides for every displayed row');
 });
 
 test('dyeing docs can be issued and locked until explicitly unlocked', () => {

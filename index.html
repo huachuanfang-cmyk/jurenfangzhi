@@ -205,7 +205,7 @@ input[type=number]{-moz-appearance:textfield}
 <div id="mn">
   <div class="topb">
     <div><h1 id="pt">工作台</h1><p id="ps">东莞市巨人纺织有限公司</p></div>
-    <div style="text-align:center;font-size:11px;color:var(--t3)"><div id="clk"></div><div id="app-build" style="font-size:10px" title="当前前端版本">库存与委外 1217.1</div></div>
+    <div style="text-align:center;font-size:11px;color:var(--t3)"><div id="clk"></div><div id="app-build" style="font-size:10px" title="当前前端版本">加工单保护 1219.1</div></div>
     <div style="display:flex;gap:6px"><button id="chpwd-btn" class="btn bs bsm" style="display:none;font-size:12px;padding:4px 10px" title="修改我的登录密码" onclick="openChangePassword()">🔑 修改密码</button><button id="lock-btn" class="btn bs bsm" style="display:none;font-size:14px;padding:4px 10px" title="一键锁屏" onclick="lockScreen()">🔒</button><button id="logout-btn" class="btn bs bsm" style="display:none">安全退出</button></div>
   </div>
   <div class="pg" id="pg"></div>
@@ -888,9 +888,9 @@ var DB={
     try{var v=localStorage.getItem(this.k(n)); var res = v?JSON.parse(v):[]; this._c[n]=res; return res;}catch(e){return this._c[n]||[];}
   },
   save:function(n,v){
-    this._c[n] = v;
     try{
       localStorage.setItem(this.k(n),JSON.stringify(v));
+      this._c[n] = v;
     }catch(e){
       alert('保存失败：存储空间不足或浏览器限制。错误：' + e.message);
       throw e;
@@ -1745,7 +1745,7 @@ function _addSkippedCols(key,cols){
 // 每次启动执行：列已存在则上传成功不再跳过；列仍缺失则原有容错会再次跳过，无副作用。
 (function(){
   try{
-    var _lockCols=['status','issued_at','unlock_reason','revisions'];
+    var _lockCols=['status','issued_at','unlock_reason','revisions','proc_state','selected_colors','color_kg_map','color_kg_manual_map','selected_vat_colors','vat_q1_manual'];
     ['dd','wd'].forEach(function(k){
       var arr=window._cloudColSkip&&window._cloudColSkip[k];if(!arr)return;
       window._cloudColSkip[k]=arr.filter(function(c){return _lockCols.indexOf(c)<0;});
@@ -1768,6 +1768,8 @@ async function upsertCloudRows(key,table,rows){
   var payload=rowsToCloudPayloadForKey(key,rows);
   // 应用已知缺失字段过滤
   var pre=_getSkippedCols(key);
+  var protectedCols=(key==='wd'||key==='dd')?REQUIRED_CLOUD_COLUMNS[key]:[];
+  if(protectedCols.length)pre=pre.filter(function(c){return !protectedCols.includes(c);});
   // 结余记录的所在仓、用途和完整流水不可剥离，即使旧客户端曾缓存缺列。
   if(key==='fgr')pre=pre.filter(function(col){return col!=='surplus_meta';});
   if(pre.length)payload=withoutCloudColumns(payload,pre);
@@ -1786,6 +1788,7 @@ async function upsertCloudRows(key,table,rows){
     }
     // 通用：解析缺失字段并剥离
     var missing=missingCloudColumnsForSchemaError(key,msg);
+    if(missing.some(function(c){return protectedCols.includes(c);}))return result;
     if(key==='fgr'&&missing.indexOf('surplus_meta')>=0)return result;
     if(missing.length){
       _addSkippedCols(key,missing);
@@ -2220,8 +2223,8 @@ var REQUIRED_CLOUD_COLUMNS={
   fgo:['status','duplicate_of','no_restock_on_void','void_reason','voided_at'],
   ar:['receipt_account_type','receipt_account_name','receipt_account_bank','receipt_account_no','receipt_account_note'],
   t:['sub_proc','doc_ref','makeup_loss','fee_base','batch_mode','misc_cost'],
-  dd:['status','issued_at','unlock_reason','revisions'],
-  wd:['status','issued_at','unlock_reason','revisions'],
+  dd:['status','issued_at','unlock_reason','revisions','proc_state','selected_vat_colors','vat_q1_manual','vat_q1','vat_code','vat_rm','proc_order','pkg'],
+  wd:['status','issued_at','unlock_reason','revisions','proc_state','selected_colors','color_kg_map','color_kg_manual_map'],
   ret:['deduct_kg'],
   sp:['misc_cost']
 };
@@ -3586,6 +3589,10 @@ document.querySelectorAll('.ni').forEach(function(el){
 setTimeout(function(){if(!_testMode)go('dash');},0);
 function go(p){
   _pageRevision++;
+  if(procEditor&&procEditor.el.isConnected&&p!==(procEditor.kind==='wd'?'dw':'dd')){
+    if(!procCanLeave())return;
+    procEditor=null;
+  }
   // R3：越权拦截 — 当前角色不能进的页面，挡回工作台
   if(!canAccessPage(p)){showToast('你的角色无权访问该功能','error');p='dash';}
   document.querySelectorAll('.ni').forEach(function(el){el.classList.toggle('on',el.dataset.page===p);});
@@ -3692,8 +3699,10 @@ function mkSearchableSelect(id,opts,val,ph){
   dd.style.cssText='display:none;position:fixed;max-height:300px;overflow-y:auto;background:#fff;border:1px solid var(--bd,#d0d5dd);z-index:99999;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.14),0 2px 6px rgba(0,0,0,.06);min-width:320px;padding:4px 0';
   document.body.appendChild(dd);
   var _val=val||'',_chg=null,hideTimer=null;
+  var isProcOrder=id==='wd-o'||id==='dd-o';
   var items=opts||[];
   function selByVal(v){
+    if(isProcOrder)delete wrap.dataset.searchPending;
     var it=items.find(function(x){return(typeof x==='object'?x.v:x)===v;});
     input.value=it?(typeof it==='object'?it.l:it):'';
     _val=v;
@@ -3726,6 +3735,11 @@ function mkSearchableSelect(id,opts,val,ph){
         item.onmouseenter=function(){this.style.background='rgba(79,70,229,.05)';};
         item.onmouseleave=function(){this.style.background=value===_val?'rgba(79,70,229,.07)':'';};
         item.onclick=function(){
+          if(isProcOrder){
+            dd.style.display='none';
+            if(value===_val||!procCanLeave()){selByVal(_val);return;}
+            delete wrap.dataset.searchPending;
+          }
           _val=value;input.value=label;dd.style.display='none';
           if(_chg)_chg.call(wrap);
         };
@@ -3741,10 +3755,13 @@ function mkSearchableSelect(id,opts,val,ph){
     posDD();dd.style.display='block';
   }
   input.onfocus=function(){clearTimeout(hideTimer);input.select();render('');};
-  input.oninput=function(){render(this.value);};
-  input.onblur=function(){hideTimer=setTimeout(function(){dd.style.display='none';},200);};
+  input.oninput=function(){if(isProcOrder)wrap.dataset.searchPending='1';render(this.value);};
+  input.onblur=function(){hideTimer=setTimeout(function(){
+    dd.style.display='none';
+    if(isProcOrder&&wrap.dataset.searchPending)selByVal(_val);
+  },200);};
   input.onkeydown=function(e){
-    if(e.key==='Escape'){dd.style.display='none';input.blur();}
+    if(e.key==='Escape'){if(isProcOrder)selByVal(_val);dd.style.display='none';input.blur();}
     if(e.key==='Enter'&&dd.style.display==='block'){
       var sel=dd.querySelector('[style*="background:rgba(79,70,229,.07)"]')||dd.children[0];
       if(sel)sel.click();
@@ -7655,8 +7672,8 @@ function openOD(id,readonly){
     }
     var btns=document.createElement('div');btns.style.cssText='margin-top:10px;display:flex;gap:7px';
     btns.appendChild(mkBtn('前往加工跟踪','btn bp',function(){cm();go('trk');}));
-    btns.appendChild(mkBtn('&#128424; 织厂单','btn boo',function(){cm();go('dw');setTimeout(function(){setDWord(o.id);},150);}));
-    btns.appendChild(mkBtn('&#128424; 染整单','btn boo',function(){cm();go('dd');setTimeout(function(){setDDord(o.id);},150);}));
+    btns.appendChild(mkBtn('&#128424; 织厂单','btn boo',function(){cm();go('dw');setDWord(o.id);}));
+    btns.appendChild(mkBtn('&#128424; 染整单','btn boo',function(){cm();go('dd');setDDord(o.id);}));
     btns.appendChild(mkBtn('&#128424; 打印合同','btn bp',function(){printSalesContract(o.id);}));
     body.appendChild(btns);
   },cm,'关闭');
@@ -7937,9 +7954,11 @@ function procSentTotal(ordId,ordNo,proc,exceptId){
   return s;
 }
 function openTM(id){
+  if(!id)return openTMNew();
   var t=(id&&DB.trks.find(function(x){return x.id===id;}))||{};
   noteEditOpen('t',t);
-  var ords=DB.orders.filter(function(o){return o.status!=='cancelled';}).sort(function(a,b){return (a.no||'')<(b.no||'')?1:-1;});
+  var ords=DB.orders.filter(function(o){return o.status!=='cancelled'||o.id===t.ordId;}).sort(function(a,b){return (a.no||'')<(b.no||'')?1:-1;});
+  if(t.ordId&&!ords.some(function(o){return o.id===t.ordId;}))ords.push({id:t.ordId,no:t.ordNo,colors:[]});
   var so=t.ordId?ords.find(function(o){return o.id===t.ordId;}):null;
   var modal=buildModal((id?'编辑':'新增')+'加工跟踪记录','mxl',function(body){
     body.appendChild(secHdr('关联订单'));
@@ -7956,7 +7975,15 @@ function openTM(id){
     };
     g.appendChild(fv('订单',ordSel,true));
     var colSel=document.createElement('select');colSel.id='t-col';
-    if(so&&so.colors){so.colors.forEach(function(c){var op=document.createElement('option');op.value=c.nm;op.dataset.code=c.code||'';op.dataset.yb=c.yb||'';op.selected=c.nm===t.clrNm;op.textContent=c.nm+(c.code?' ('+c.code+')':'');colSel.appendChild(op);});}
+    // 已关联记录使用登记时的色名和色号，不能因销售单删色默认为当前第一色。
+    var oldColors=(so&&so.colors)||[];
+    if(t.docRef||t.batchMode||!oldColors.some(function(c){return c.nm===t.clrNm;})){
+      var original=new Option(t.clrNm?(t.clrNm+(t.clrCode?' ('+t.clrCode+')':'')):(t.batchMode?'整批结算':'未指定颜色'),t.clrNm||'',true,true);
+      original.dataset.code=t.clrCode||'';
+      colSel.appendChild(original);
+    }
+    if(!t.docRef&&!t.batchMode)oldColors.forEach(function(c){var op=document.createElement('option');op.value=c.nm;op.dataset.code=c.code||'';op.dataset.yb=c.yb||'';op.selected=c.nm===t.clrNm;op.textContent=c.nm+(c.code?' ('+c.code+')':'');colSel.appendChild(op);});
+    colSel.disabled=!!(t.docRef||t.batchMode);
     colSel.onchange=function(){var op=this.options[this.selectedIndex];var yb=document.getElementById('t-yb');if(yb&&!yb.value&&op)yb.value=op.dataset.yb||'';};
     var fvCol=fv('颜色',colSel);g.appendChild(fvCol);
     g.appendChild(fv('纱批号',mkInput('t-yb',t.yb,'自动带入可修改')));
@@ -7966,24 +7993,17 @@ function openTM(id){
     var pcSel=mkSelect('t-pc',PROCS,t.proc||PROCS[0]);
     g2.appendChild(fv('工序',pcSel,true));
     var facSel=mkSelect('t-fc',[{v:'',l:'请选择'}].concat(DB.facts.map(function(f){return{v:f.nm,l:f.nm};})),t.factNm||'');
+    if(t.factNm&&!facSel.value)facSel.add(new Option(t.factNm,t.factNm,true,true));
+    if(t.docRef){
+      ordSel.querySelector('input').disabled=pcSel.disabled=facSel.disabled=true;
+      var originInfo=document.createElement('div');originInfo.className='al alb';
+      originInfo.textContent='已关联加工单 · '+[t.factNm,t.subProc,t.batchMode?'整批结算':t.clrNm].filter(Boolean).join(' / ')+'。如需改挂其他工单，请核对后作废重录。';
+      body.appendChild(originInfo);
+    }
     g2.appendChild(fv('加工厂',facSel,true));
-    // 工序切换：织布厂→隐藏颜色+自动带工厂/单价/投纱量；其余→恢复颜色
+    // 编辑时保持跟踪单原有工厂、数量及价格，不能从同订单第一家织厂自动补值。
     function _autoFillByProc(){
-      var proc=pcSel.value;
-      var isWeave=(proc==='织布厂');
-      fvCol.style.display=isWeave?'none':'';
-      if(!isWeave)return;
-      // 从织厂加工单带工厂+单价
-      var oid=(document.getElementById('t-ord')||{value:''}).value;
-      var wdoc=getWDTasks(oid)[0]||null;
-      if(wdoc){
-        if(wdoc.facNm){var fc=document.getElementById('t-fc');if(fc&&!fc.value)fc.value=wdoc.facNm;}
-        if(wdoc.pr){var up=document.getElementById('t-up');if(up&&!up.value){up.value=wdoc.pr;_tFee&&_tFee();}}
-      }
-      // 投纱量自动带入发出数量（仅新建且为空时）
-      var sqEl=document.getElementById('t-sq');if(!sqEl||sqEl.value)return;
-      var yarn=upstreamQty(oid,(DB.orders.find(function(o){return o.id===oid;})||{}).no||'','织布厂');
-      if(yarn>0){sqEl.value=yarn.toFixed(1);_tFee&&_tFee();}
+      fvCol.style.display=pcSel.value==='织布厂'&&!t.clrNm?'none':'';
     }
     pcSel.addEventListener('change',_autoFillByProc);
     g2.appendChild(fv('机台号',mkInput('t-mn',t.machNo,'织布厂机台号')));
@@ -8098,134 +8118,82 @@ function saveT(id){
     if(!Array.isArray(l)) l=[];
     var d={id:id||uid(),ordId:oid,ordNo:ord?ord.no:'',clrNm:sel?sel.value:'',clrCode:(opt&&opt.dataset?opt.dataset.code:'')||'',yb:document.getElementById('t-yb').value,proc:document.getElementById('t-pc').value,factNm:fn,machNo:document.getElementById('t-mn').value,vatNo:document.getElementById('t-vn').value,vatWt:document.getElementById('t-vw').value,status:document.getElementById('t-st').value,unit:(document.getElementById('t-un')||{value:'kg'}).value,feeBase:fb,sentQ:sq||'',retQ:document.getElementById('t-rq').value,actW:document.getElementById('t-aw').value,unitPr:up||'',fee:fee,fPaid:document.getElementById('t-fp').value==='1',taxIncl:(document.getElementById('t-tax')||{value:'0'}).value==='1',miscCost:(document.getElementById('t-misc')||{value:''}).value.trim(),miscRm:(document.getElementById('t-misc-rm')||{value:''}).value.trim(),estD:document.getElementById('t-ed').value,actD:document.getElementById('t-ad').value,rm:document.getElementById('t-rm').value};
     var i=id?l.findIndex(function(x){return x.id===id;}):-1;
-    if(i>=0)l[i]=d;else l.push(d);
+    if(i<0)return alert('跟踪记录不存在，请重新打开。');
+    var prev=l[i];
+    if(prev.docRef&&(prev.ordId!==oid||prev.factNm!==fn||prev.proc!==d.proc||(prev.clrNm||'')!==d.clrNm))
+      return alert('关联加工单的订单、工厂、工序或颜色不一致，请重新核对。');
+    if(prev.docRef||prev.batchMode){
+      d.clrNm=prev.clrNm||'';d.clrCode=prev.clrCode||'';
+      if(prev.docRef)d.ordNo=prev.ordNo;
+    }
+    // 保留原工单引用、具体工序、整批结算、补产等本弹窗没有展示的字段。
+    l[i]=Object.assign({},prev,d);
     DB.trks=l;
     logAction(id?'编辑加工跟踪':'新增加工跟踪','加工跟踪',(d.ordNo||'')+'/'+(d.proc||''),(d.factNm||'')+' '+(d.clrNm||'')+' '+(d.proc||'')+(d.fee?' 加工费¥'+d.fee:''));
     cm();pgTrk();
   } catch(err){ alert("保存失败: " + err.message); }
 }
-// ── 染色·多色批量录入：一个表格录全部颜色，一次保存生成各色染费记录（其余工序仍用 openTM 单条）──
+// 旧版批量入口也必须经过统一的加工单关联和选色核对。
 function openDyeMulti(){
-  var ords=DB.orders.filter(function(o){return o.status!=='cancelled';}).sort(function(a,b){return (a.no||'')<(b.no||'')?1:-1;});
-  var rowRefs=[]; // [{c, vatNo, vq, up, sub, fin, loss}]
-  var modal=buildModal('染色 · 多色批量录入','mxl',function(body){
-    body.appendChild(secHdr('关联订单 + 染厂'));
-    var g=document.createElement('div');g.className='fg';
-    var ordSel=mkSearchableSelect('dm-ord',ords.map(function(o){return{v:o.id,l:o.no+' | '+shortName(o.custNm||'')+(o.fab?' | '+o.fab:'')+(o.colors&&o.colors.length?' ('+o.colors.length+'色)':'')};}),'','输入订单号/客户名搜索');
-    g.appendChild(fv('订单',ordSel,true));
-    var facSel=mkSelect('dm-fc',[{v:'',l:'请选择染厂'}].concat(DB.facts.map(function(f){return{v:f.nm,l:f.nm};})),'');
-    g.appendChild(fv('染厂',facSel,true));
-    g.appendChild(fv('状态',mkSelect('dm-st',[{v:'pending',l:'待开始'},{v:'in_progress',l:'进行中'},{v:'completed',l:'已完成'}],'pending')));
-    g.appendChild(fv('加工费税票',taxPill('dm-tax',false)));
-    body.appendChild(g);
-    body.appendChild(secHdr('各颜色染费（落缸KG × 染单价 = 小计）'));
-    var hint=document.createElement('div');hint.style.cssText='font-size:11px;color:#94A3B8;padding:0 2px 6px';
-    hint.textContent='💡 选订单后自动列出全部颜色。落缸KG＝染厂实际下缸投产量（按染厂对账单录）；成品KG入仓后自动带、此处只读。一次保存生成各色记录。';
-    body.appendChild(hint);
-    var tWrap=document.createElement('div');tWrap.style.cssText='overflow-x:auto';
-    var tbl=document.createElement('table');tbl.style.cssText='width:100%;border-collapse:collapse;font-size:12px';
-    tbl.innerHTML='<thead><tr style="background:#F8FAFC;color:#475569">'
-      +['缸号','颜色','色号','落缸KG','染单价(元/kg)','小计(元)','成品KG(入仓带)','染损%'].map(function(h){return '<th style="padding:6px 8px;border:1px solid #E5E7EB;font-weight:600;white-space:nowrap">'+h+'</th>';}).join('')
-      +'</tr></thead><tbody id="dm-tbody"></tbody>';
-    tWrap.appendChild(tbl);body.appendChild(tWrap);
-    var sumEl=document.createElement('div');sumEl.style.cssText='font-size:12px;background:#FFF7ED;border:1px solid #FED7AA;border-radius:6px;padding:8px 12px;margin-top:8px;color:#9A3412;font-weight:600';
-    body.appendChild(sumEl);
-    body.appendChild(secHdr('日期'));
-    var g4=document.createElement('div');g4.className='fg2';
-    g4.appendChild(fv('预计完成',mkInput('dm-ed','','','date')));
-    g4.appendChild(fv('实际完成',mkInput('dm-ad','','','date')));
-    g4.appendChild(fvFull('备注',mkInput('dm-rm','','整批染色备注')));
-    body.appendChild(g4);
-    function recalc(){
-      var totVq=0,totSub=0;
-      rowRefs.forEach(function(r){
-        var vq=parseFloat(r.vq.value)||0;var up=parseFloat(r.up.value)||0;
-        var sub=vq*up;r.sub.textContent=sub?sub.toFixed(2):'—';
-        var fin=parseFloat(r.fin)||0;
-        r.loss.textContent=(vq&&fin)?(((vq-fin)/vq*100).toFixed(1)+'%'):'—';
-        totVq+=vq;totSub+=sub;
-      });
-      sumEl.textContent='合计落缸 '+totVq.toFixed(1)+' KG　｜　染费合计 ¥'+totSub.toFixed(2)+'　（'+rowRefs.length+'色）';
-    }
-    function rebuild(){
-      var oid=ordSel.value;var ord=DB.orders.find(function(o){return o.id===oid;});
-      var tb=document.getElementById('dm-tbody');if(!tb)return;tb.innerHTML='';rowRefs=[];
-      if(!ord||!ord.colors||!ord.colors.length){tb.innerHTML='<tr><td colspan="8" style="padding:14px;text-align:center;color:#94A3B8;border:1px solid #E5E7EB">选订单后显示其颜色明细</td></tr>';recalc();return;}
-      ord.colors.forEach(function(c){
-        var tr=document.createElement('tr');
-        function cell(){var td=document.createElement('td');td.style.cssText='padding:4px 6px;border:1px solid #E5E7EB';return td;}
-        var c1=cell();var vatI=mkInput('','','缸号');c1.appendChild(vatI);
-        var c2=cell();c2.textContent=c.nm||'';c2.style.fontWeight='600';
-        var c3=cell();c3.textContent=c.code||'';c3.style.color='#6B7280';
-        var c4=cell();var vqI=mkInput('',c.vatQty||'','落缸','number');c4.appendChild(vqI);
-        var c5=cell();var upI=mkInput('','','单价','number');c5.appendChild(upI);
-        var c6=cell();c6.style.cssText='padding:4px 6px;border:1px solid #E5E7EB;text-align:right';c6.textContent='—';
-        var c7=cell();c7.style.cssText='padding:4px 6px;border:1px solid #E5E7EB;text-align:right;color:#9CA3AF';c7.textContent=c.finQty||'—';
-        var c8=cell();c8.style.cssText='padding:4px 6px;border:1px solid #E5E7EB;text-align:right';c8.textContent='—';
-        [c1,c2,c3,c4,c5,c6,c7,c8].forEach(function(x){tr.appendChild(x);});
-        tb.appendChild(tr);
-        var ref={c:c,vatNo:vatI,vq:vqI,up:upI,sub:c6,fin:c.finQty||'',loss:c8};
-        vqI.oninput=recalc;upI.oninput=recalc;
-        rowRefs.push(ref);
-      });
-      recalc();
-    }
-    ordSel.onchange=function(){
-      rebuild();
-      // 选订单后自动从染整加工单带入染厂
-      var oid=ordSel.value;
-      var ddoc=getDDTasks(oid)[0]||null;
-      if(ddoc&&ddoc.facNm&&!facSel.value){facSel.value=ddoc.facNm;}
-    };
-    setTimeout(function(){
-      // 初始化时也触发一次（编辑场景）
-      rebuild();
-      var oid=ordSel.value;if(!oid)return;
-      var ddoc=getDDTasks(oid)[0]||null;
-      if(ddoc&&ddoc.facNm&&!facSel.value){facSel.value=ddoc.facNm;}
-    },0);
-    // 其它费用
-    body.appendChild(secHdr('其它费用（运费/杂费等）'));
-    var gm=document.createElement('div');gm.className='fg';
-    gm.appendChild(fv('其它费用(元)',mkInput('dm-misc','','如：运费 50','number')));
-    gm.appendChild(fv('费用说明',mkInput('dm-misc-rm','','如：染色运费 / 拉链费')));
-    body.appendChild(gm);
-  },function(){
-    try{
-      var oid=(document.getElementById('dm-ord')||{value:''}).value;if(!oid)return alert('请选择订单');
-      var fn=(document.getElementById('dm-fc')||{value:''}).value;if(!fn)return alert('请选择染厂');
-      var ord=DB.orders.find(function(o){return o.id===oid;})||{};
-      var st=(document.getElementById('dm-st')||{value:'pending'}).value;
-      var taxIncl=(document.getElementById('dm-tax')||{value:'0'}).value==='1';
-      var ed=(document.getElementById('dm-ed')||{value:''}).value;
-      var ad=(document.getElementById('dm-ad')||{value:''}).value;
-      var rm=(document.getElementById('dm-rm')||{value:''}).value;
-      var miscCost=(document.getElementById('dm-misc')||{value:''}).value.trim();
-      var miscRm=(document.getElementById('dm-misc-rm')||{value:''}).value.trim();
-      var rows=rowRefs.filter(function(r){return (parseFloat(r.vq.value)||0)>0||(parseFloat(r.up.value)||0)>0;});
-      if(!rows.length)return alert('请至少录入一种颜色的落缸KG或染单价');
-      var l=DB.trks;if(!Array.isArray(l))l=[];var n=0;
-      rows.forEach(function(r,ri){
-        var vq=parseFloat(r.vq.value)||0;var up=parseFloat(r.up.value)||0;
-        var fee=(vq&&up)?(vq*up).toFixed(2):'';
-        // 其它费用只记在第一条记录上，避免重复计入成本
-        var mc=ri===0?miscCost:'';var mr=ri===0?miscRm:'';
-        l.push({id:uid(),ordId:oid,ordNo:ord.no||'',clrNm:r.c.nm||'',clrCode:r.c.code||'',yb:r.c.yb||'',proc:'染厂',factNm:fn,machNo:'',vatNo:(r.vatNo.value||'').trim(),vatWt:'',status:st,unit:'kg',feeBase:'sent',sentQ:vq||'',retQ:'',actW:'',unitPr:up||'',fee:fee,fPaid:false,taxIncl:taxIncl,miscCost:mc,miscRm:mr,estD:ed,actD:ad,rm:rm});
-        n++;
-      });
-      DB.trks=l;
-      logAction('新增加工跟踪(染色批量)','加工跟踪',(ord.no||'')+'/染厂',fn+' 共'+n+'色');
-      cm();pgTrk();
-      showToast('已生成 '+n+' 条染色记录','info');
-    }catch(err){alert('保存失败: '+err.message);}
-  });
-  om(modal);
+  openTMNew();
+  var proc=document.getElementById('tm-pc');
+  proc.value='染厂';proc.dispatchEvent(new Event('change'));
 }
-// ── 统一加工跟踪录入：一个弹窗处理全部工序，全颜色显示，双模式结算（仅新增；编辑仍用 openTM）──
+// 有快照时优先使用下达的颜色，不按销售单行号猜测。旧单缺选色须另核原件。
+function trkDocColors(doc,ord,weave){
+  var issued=doc.procState&&doc.procState.issued;
+  var base=(issued&&issued.ord&&issued.ord.colors)||ord.colors||[];
+  var dyeRows=!weave&&issued&&Array.isArray(issued.vatColors)?issued.vatColors:null;
+  var saved=weave?doc.selectedColors:doc.selectedVatColors;
+  var names=dyeRows?dyeRows.map(function(c){return c.nm;}):
+    (weave&&issued&&Array.isArray(issued.selectedColors)?issued.selectedColors:saved);
+  var legacy=names==null&&!issued;
+  if(legacy)names=base.map(function(c){return c.nm;});
+  if(!Array.isArray(names)||!names.length||names.some(function(n){return !n;})||
+     new Set(names).size!==names.length||Array.isArray(saved)&&!saved.length)return null;
+  var colors=names.map(function(n){
+    var src=base.find(function(c){return c.nm===n;})||{};
+    var line=dyeRows&&dyeRows.find(function(c){return c.nm===n;});
+    return {nm:n,code:line?line.code||'':src.code||'',yb:src.yb||''};
+  });
+  return {colors:colors,legacy:legacy};
+}
+// 以受托厂的实际类别为准。只有厂档案未标明类别或同厂跨类别，才按工序表进一步区分。
+function trkDocSteps(doc,proc){
+  var map={
+    '染厂':['坯布预定','车边','半漂','食毛','染色','过软','干布','固色'],
+    '印花厂':['印花','白胶浆','撞白','拉封'],
+    '后整理厂':['定型','预缩','重软','磨毛','抓毛','剪毛','吸毛','双胶带','1.5KG纸筒']
+  };
+  var all=Array.isArray(doc.procOrder)?doc.procOrder:[];
+  var factory=DB.facts.find(function(f){return f.nm===doc.facNm;});
+  var cats=(factory&&factory.prcs)||[];
+  var types=Object.keys(map).filter(function(k){return cats.indexOf(k)>=0||
+    (k==='后整理厂'&&(cats.indexOf('定型厂')>=0||cats.indexOf('后整理')>=0));});
+  if(types.length&&types.indexOf(proc)<0)return [];
+  if(types.length===1)return all;
+  return all.filter(function(step){
+    var category=Object.keys(map).find(function(k){return map[k].indexOf(step)>=0;});
+    return category===proc||(types.length&&types.indexOf(category)<0);
+  });
+}
+function trkDocOptions(ord,proc){
+  if(!ord||ord.status==='cancelled')return [];
+  var weave=proc==='织布厂';
+  return (weave?getWDTasks(ord.id):getDDTasks(ord.id)).filter(function(d){
+    return d.status==='issued'&&d.facNm&&!d.voided;
+  }).map(function(d){
+    var scope=trkDocColors(d,ord,weave);
+    return scope&&{id:d.ordId,at:d.issuedAt||'',fac:d.facNm,steps:weave?[]:trkDocSteps(d,proc),
+      colors:scope.colors,legacy:scope.legacy,due:d.due||''};
+  }).filter(function(option){return option&&(weave||option.steps.length);});
+}
+// ── 统一加工跟踪录入：按选定加工单显示颜色，双模式结算（仅新增；编辑仍用 openTM）──
 function openTMNew(){
   var ords=DB.orders.filter(function(o){return o.status!=='cancelled';}).sort(function(a,b){return (a.no||'')<(b.no||'')?1:-1;});
   var rowRefs=[];
   var _selDocId=null; // 当前选中的具体加工单 ordId（ddoc 或 wdoc）
+  var _selection='',_selectedOrder='';
   function _isDyePrint(p){return p==='染厂'||p==='印花厂';}
   function _dualMode(p){return !_isDyePrint(p);}
   function _getFinKg(oid,clrNm){
@@ -8263,7 +8231,7 @@ function openTMNew(){
     body.appendChild(wfPicker);
     body.appendChild(secHdr('各颜色数量与费用'));
     var hint=document.createElement('div');hint.style.cssText='font-size:11px;color:#94A3B8;padding:0 2px 6px';
-    hint.textContent='💡 选订单后自动列出全部颜色。绿色数字＝已从成品入库自动带入（只读）；染厂/印花厂必须逐色填，其余工序可用下方「整批结算」代替。';
+    hint.textContent='选加工单后仅列出该单下达的颜色。绿色数字来自成品入库。染厂、印花厂逐色填，其余工序也可按整批结算。';
     body.appendChild(hint);
     var tWrap=document.createElement('div');tWrap.id='tm-tbl-wrap';tWrap.style.cssText='overflow-x:auto';
     body.appendChild(tWrap);
@@ -8339,101 +8307,74 @@ function openTMNew(){
         if(ml){ml.textContent='两种方案均可填，填一方另一方自动锁定';ml.style.color='#94A3B8';}
       }
     }
-    // ── 工单卡控：检查是否有对应加工单，无则显示警告并锁定保存 ──
-    function _updateWFWarn(oid,proc){
-      var el=document.getElementById('tm-wf-warn');if(!el)return;
-      var msg='';
-      if(oid){
-        if(proc==='织布厂'){
-          if(!getWDTasks(oid).length)
-            msg='⚠ 此订单还没有「织厂加工单」。请先到左侧菜单「织厂加工单」建单后再录织造费用。';
-        } else if(proc==='染厂'||proc==='印花厂'||proc==='后整理厂'){
-          if(!getDDTasks(oid).length)
-            msg='⚠ 此订单还没有「染整加工单」。请先到左侧菜单「染整加工单」建单后再录染整费用。';
-        }
+    function rebuild(){
+      var oid=ordSel.value,proc=pcSel.value;
+      var ord=DB.orders.find(function(o){return o.id===oid;});
+      var needsDoc=proc!=='原料厂';
+      var isDyeFin=needsDoc&&proc!=='织布厂';
+      _selDocId=null;_selection='';
+      facSel.value='';facSel.disabled=needsDoc;
+      spFld.style.display=isDyeFin?'':'none';
+      spSel.replaceChildren(new Option('请先选择关联加工单',''));
+      wfPicker.replaceChildren();wfPicker.style.display='none';
+      wfWarn.style.display='none';
+      if(!ord||!needsDoc){renderRows(ord?ord.colors:[]);return;}
+      var tasks=trkDocOptions(ord,proc);
+      if(!tasks.length){
+        wfWarn.textContent='未找到可登记的'+(isDyeFin?'染整':'织厂')+'加工单。请核对工厂类别、工序和勾选颜色，确认已正式下达。';
+        wfWarn.style.display='';renderRows([]);return;
       }
-      el.style.display=msg?'':'none';
-      el.textContent=msg;
-    }
-    // ── Step-2 升级：工序→子工序映射 + 加工单 picker（只在 openTMNew 内有效）──
-    var _DD_PROC_MAP={
-      '染厂':    ['坯布预定','车边','半漂','食毛','染色','过软','干布','固色'],
-      '印花厂':  ['印花','白胶浆','撞白','拉封'],
-      '后整理厂':['定型','预缩','重软','磨毛','抓毛','剪毛','吸毛','双胶带','1.5KG纸筒']
-    };
-    // 从选中的某一张 ddoc 更新具体工序下拉
-    function _refreshSubProcFromDoc(proc,ddoc){
-      var el=document.getElementById('tm-sp-wrap');var sel=document.getElementById('tm-sp');if(!el||!sel)return;
-      var mapped=_DD_PROC_MAP[proc]||[];
-      var ddProcs=(ddoc.procOrder||[]);
-      var opts=ddProcs.filter(function(p){return mapped.indexOf(p)>=0;});
-      if(!opts.length)opts=ddProcs.slice(); // 若无匹配则显示该单全部工序
-      sel.innerHTML='';
-      var def=document.createElement('option');def.value='';def.textContent=opts.length?'请选择具体工序':'（此加工单无匹配工序）';sel.appendChild(def);
-      opts.forEach(function(p){var o=document.createElement('option');o.value=p;o.textContent=p;sel.appendChild(o);});
-      if(opts.length===1)sel.value=opts[0];
-      el.style.display='';
-    }
-    // 重置具体工序到"待选"状态
-    function _resetSubProc(proc){
-      var el=document.getElementById('tm-sp-wrap');var sel=document.getElementById('tm-sp');if(!el||!sel)return;
-      var need=(proc==='染厂'||proc==='印花厂'||proc==='后整理厂');
-      if(!need){el.style.display='none';sel.innerHTML='';return;}
-      sel.innerHTML='<option value="">（请先在上方选择关联加工单）</option>';
-      el.style.display='';
-    }
-    // 渲染加工单 picker pill 列表
-    function _updateWFPicker(oid,proc){
-      var el=document.getElementById('tm-wf-picker');if(!el)return;
-      el.innerHTML='';_selDocId=null;_resetSubProc(proc);
-      var isDyeFin=(proc==='染厂'||proc==='印花厂'||proc==='后整理厂');
-      var isWeave=(proc==='织布厂');
-      if(!oid||(!isDyeFin&&!isWeave)){el.style.display='none';return;}
-      var tasks=isDyeFin?getDDTasks(oid):getWDTasks(oid);
-      if(!tasks.length){el.style.display='none';return;}
       var hdr=document.createElement('div');
       hdr.style.cssText='font-size:10px;font-weight:700;color:#1D4ED8;margin-bottom:7px;letter-spacing:.5px';
       hdr.textContent=isDyeFin?'选择关联染整加工单（选中后自动带入工厂和可选工序）：':'选择关联织厂加工单（选中后自动带入工厂）：';
-      el.appendChild(hdr);
+      wfPicker.appendChild(hdr);
       var pills=document.createElement('div');pills.style.cssText='display:flex;flex-wrap:wrap;gap:6px';
       tasks.forEach(function(cfg){
-        var procsLbl=(cfg.procOrder||[]).join('→')||(cfg.facNm||'');
-        var fac=cfg.facNm||'';
-        var st=cfg.status==='issued'?'已下达':'草稿';
-        var stClr=cfg.status==='issued'?'#15803D':'#92400E';
-        var stBg=cfg.status==='issued'?'#DCFCE7':'#FEF3C7';
         var pill=document.createElement('button');pill.type='button';
-        pill.innerHTML=(isDyeFin?'<span style="font-weight:700;font-size:11px">'+esc(procsLbl)+'</span><span style="font-size:10px;color:#475569;margin-left:5px">'+esc(fac)+'</span>':'<span style="font-weight:700;font-size:11px">'+esc(fac)+'</span>')+
-          '<span style="font-size:10px;background:'+stBg+';color:'+stClr+';border-radius:4px;padding:1px 5px;margin-left:5px">'+st+'</span>';
+        var colorList=cfg.colors.map(function(c){return c.nm;});
+        pill.textContent=[cfg.fac,cfg.steps.join('→'),cfg.due,cfg.legacy?'旧单须核对原件':colorList.slice(0,2).join('、')+(colorList.length>2?'等'+colorList.length+'色':'')].filter(Boolean).join(' · ');
+        pill.title=colorList.join('、');
         pill.style.cssText='padding:7px 12px;border:1.5px solid #BFDBFE;border-radius:6px;background:#fff;cursor:pointer;transition:.12s;display:flex;align-items:center;gap:2px';
         pill.onclick=function(){
+          if(_selDocId===cfg.id)return;
           pills.querySelectorAll('button').forEach(function(b){b.style.borderColor='#BFDBFE';b.style.background='#fff';});
           pill.style.borderColor='#2563EB';pill.style.background='#DBEAFE';
-          _selDocId=cfg.ordId;
-          if(cfg.facNm)facSel.value=cfg.facNm;
-          if(isDyeFin)_refreshSubProcFromDoc(proc,cfg);
+          _selDocId=cfg.id;_selection=JSON.stringify(cfg);
+          wfWarn.style.display=cfg.legacy?'':'none';
+          wfWarn.textContent=cfg.legacy?'历史单缺少下达时的选色范围。下方列出当前销售订单颜色，请核对原件后手工填写本单实际加工数量。':'';
+          facSel.value=cfg.fac;
+          if(!facSel.value)facSel.add(new Option(cfg.fac,cfg.fac,true,true));
+          if(isDyeFin){
+            spSel.replaceChildren(new Option('请选择具体工序',''));
+            cfg.steps.forEach(function(s){spSel.add(new Option(s,s));});
+            if(cfg.steps.length===1)spSel.value=cfg.steps[0];
+          }
+          // 同一颜色由多张加工单承接时，不把全单成品实入重量重复计入每张单。
+          var manual=cfg.colors.filter(function(c){
+            return cfg.legacy||tasks.some(function(other){
+              return other!==cfg&&other.colors.some(function(line){return line.nm===c.nm;});
+            });
+          }).map(function(c){return c.nm;});
+          renderRows(cfg.colors,manual);
         };
         pills.appendChild(pill);
       });
-      el.appendChild(pills);
-      el.style.display='';
-      // 只有一张时自动选中
-      if(tasks.length===1)setTimeout(function(){var b=pills.querySelector('button');if(b)b.click();},0);
+      wfPicker.appendChild(pills);
+      wfPicker.style.display='';
+      // 同步选中，避免前一个订单的延迟点击污染后一个订单。
+      if(tasks.length===1)pills.firstChild.click();else renderRows([]);
     }
-    function rebuild(){
-      var oid=ordSel.value;var ord=DB.orders.find(function(o){return o.id===oid;});
+    function renderRows(colors,manual){
+      var oid=ordSel.value;
       var proc=pcSel.value;var isDyePrint=_isDyePrint(proc);var isWeave=(proc==='织布厂');var isDual=_dualMode(proc);
-      _selDocId=null;
-      _updateWFWarn(oid,proc);
-      _updateWFPicker(oid,proc);
-      modeB.style.display=isDual?'':'none';
+      modeB.style.display=isDual&&(proc==='原料厂'||_selDocId)?'':'none';
       btKgI.value='';btPrI.value='';btKgI.disabled=false;btPrI.disabled=false;btKgI.style.background='';btPrI.style.background='';btAmtSpan.textContent='¥—';
       var ml=document.getElementById('tm-mode-lbl');if(ml){ml.textContent='两种方案均可填，填一方另一方自动锁定';ml.style.color='#94A3B8';}
       rowRefs=[];
       var tWrapEl=document.getElementById('tm-tbl-wrap');if(!tWrapEl)return;tWrapEl.innerHTML='';
-      if(!ord||!ord.colors||!ord.colors.length){
+      if(!colors||!colors.length){
         var empty=document.createElement('div');empty.style.cssText='text-align:center;padding:20px;color:#9CA3AF;font-size:12px;border:1px dashed #E5E7EB;border-radius:6px';
-        empty.textContent='选择订单后自动列出颜色';tWrapEl.appendChild(empty);if(sumEl)sumEl.textContent='';return;
+        empty.textContent='选择订单及关联加工单后列出颜色';tWrapEl.appendChild(empty);if(sumEl)sumEl.textContent='';return;
       }
       var hdrs=isWeave?['颜色','色号','发出KG','收回KG','实际入库KG','单价(元/kg)','小计(元)']:
         isDyePrint?['颜色','色号','缸号','落缸KG','成品KG（入仓带）','染损%','单价(元/kg)','小计(元)']:
@@ -8442,16 +8383,18 @@ function openTMNew(){
       tbl.innerHTML='<thead><tr style="background:#F8FAFC;color:#475569">'+hdrs.map(function(h){return '<th style="padding:6px 8px;border:1px solid #E5E7EB;font-weight:600;white-space:nowrap">'+h+'</th>';}).join('')+'</tr></thead><tbody id="tm-tbody"></tbody>';
       tWrapEl.appendChild(tbl);
       var tb=document.getElementById('tm-tbody');
-      ord.colors.forEach(function(c){
+      colors.forEach(function(c){
         var tr=document.createElement('tr');
         function cell(extra){var td=document.createElement('td');td.style.cssText='padding:4px 6px;border:1px solid #E5E7EB'+(extra?';'+extra:'');return td;}
-        var finKg=_getFinKg(oid,c.nm);var ref={c:c};
+        var manualQty=manual&&manual.indexOf(c.nm)>=0;
+        var finKg=manualQty?0:_getFinKg(oid,c.nm);var ref={c:c};
         if(isWeave){
           var c1=cell();c1.textContent=c.nm||'';c1.style.fontWeight='600';
           var c2=cell();c2.textContent=c.code||'';c2.style.color='#6B7280';
           var c3=cell();var sqI=mkInput('','','发出','number');sqI.style.width='80px';c3.appendChild(sqI);
           var c4=cell();var rqI=mkInput('','','收回','number');rqI.style.width='80px';c4.appendChild(rqI);
           var c5=cell();var awI=mkInput('',finKg>0?finKg.toFixed(1):'','实入','number');awI.style.width='80px';
+          if(manualQty)awI.title='请核对本张加工单的实入重量后手工填写';
           if(finKg>0){awI.style.color='#16A34A';awI.title='已从成品入库自动带入';}
           c5.appendChild(awI);
           var c6=cell();var upI=mkInput('','','单价','number');upI.style.width='80px';c6.appendChild(upI);
@@ -8491,31 +8434,32 @@ function openTMNew(){
       });
       recalc();
     }
-    ordSel.onchange=function(){rebuild();};
+    ordSel.onchange=function(){_selectedOrder=ordSel.querySelector('input').value;rebuild();};
     pcSel.addEventListener('change',function(){rebuild();});
     btKgI.oninput=function(){checkMode();};
     btPrI.oninput=function(){checkMode();};
-    setTimeout(function(){rebuild();},0);
+    modeB.style.display='none';
   },function(){
     try{
       var oid=(document.getElementById('tm-ord')||{value:''}).value;if(!oid)return alert('请选择订单');
+      if(document.getElementById('tm-ord-i').value!==_selectedOrder)return alert('搜索文字与选中订单不符，请重新从列表选择订单。');
       var fn=(document.getElementById('tm-fc')||{value:''}).value;if(!fn)return alert('请选择工厂');
       var proc=(document.getElementById('tm-pc')||{value:''}).value;
-      // ── Step-1 工单卡控（硬校验）──
-      if(proc==='织布厂'&&!getWDTasks(oid).length)return alert('此订单没有「织厂加工单」，请先建单再录织造费用。');
-      if((proc==='染厂'||proc==='印花厂'||proc==='后整理厂')&&!getDDTasks(oid).length)return alert('此订单没有「染整加工单」，请先建单再录染整费用。');
-      // ── Step-2 具体加工单 + 工序校验（硬校验）──
-      var isDyeFin=(proc==='染厂'||proc==='印花厂'||proc==='后整理厂');
-      var isWeaveProc=(proc==='织布厂');
-      if((isDyeFin||isWeaveProc)&&!_selDocId)return alert('请先在上方选择关联加工单（点击蓝色卡片）');
+      var ord=DB.orders.find(function(o){return o.id===oid;});
+      if(!ord||ord.status==='cancelled')return alert('订单已变更，请重新选择。');
       var subProc='';
-      if(isDyeFin){
-        subProc=(document.getElementById('tm-sp')||{value:''}).value;
-        if(!subProc)return alert('请选择具体工序');
-        var selDoc=getDDTasks(oid).find(function(d){return d.ordId===_selDocId;});
-        if(selDoc&&(selDoc.procOrder||[]).indexOf(subProc)<0)return alert('所选加工单中没有「'+subProc+'」工序，请在染整加工单中勾选后再录费用。');
+      if(proc!=='原料厂'){
+        if(!_selDocId)return alert('请选择一张已下达的加工单。');
+        var live=trkDocOptions(ord,proc).find(function(x){return x.id===_selDocId;});
+        if(!live||JSON.stringify(live)!==_selection||live.fac!==fn)
+          return alert('加工单、工厂或颜色已变更，请重新选择加工单。');
+        if(proc!=='织布厂'){
+          subProc=(document.getElementById('tm-sp')||{value:''}).value;
+          if(!subProc||live.steps.indexOf(subProc)<0)return alert('请选择该加工单已下达的具体工序。');
+        }
+      }else if(_selDocId){
+        return alert('请重新选择工序。');
       }
-      var ord=DB.orders.find(function(o){return o.id===oid;})||{};
       var st=(document.getElementById('tm-st')||{value:'pending'}).value;
       var taxIncl=(document.getElementById('tm-tax')||{value:'0'}).value==='1';
       var _isMakeup=!!((document.getElementById('tm-makeup')||{}).checked);
@@ -8528,6 +8472,17 @@ function openTMNew(){
       var bKg=parseFloat((document.getElementById('tm-b-kg')||{value:''}).value)||0;
       var bPr=parseFloat((document.getElementById('tm-b-pr')||{value:''}).value)||0;
       var useModeB=_dualMode(proc)&&bKg>0;
+      var rows=rowRefs.filter(function(r){
+        return (r.vqI&&parseFloat(r.vqI.value)>0)||(r.sqI&&parseFloat(r.sqI.value)>0)||
+          (r.rqI&&parseFloat(r.rqI.value)>0)||(r.awI&&parseFloat(r.awI.value)>0)||(parseFloat(r.upI.value)>0);
+      });
+      if(!useModeB&&!rows.length)return alert('请至少录入一种颜色的数量或单价');
+      if(live&&live.legacy){
+        if(!useModeB&&rows.some(function(r){return ![r.vqI,r.sqI,r.rqI,r.awI].some(function(input){return input&&Number(input.value)>0;});}))
+          return alert('历史单请逐色填写本单实际加工数量。');
+        var detail=useModeB?'整批 '+bKg+' KG':rows.map(function(r){return r.c.nm;}).join('、');
+        if(!confirm('历史加工单未保存当时的选色范围。\n'+ord.no+' · '+fn+' · '+(subProc||proc)+'\n'+detail+'\n已核对原件，确认本次登记的颜色和数量属于这张加工单？'))return;
+      }
       var l=DB.trks;if(!Array.isArray(l))l=[];var n=0;
       if(useModeB){
         // 方案B：整批结算，工厂没有按颜色分，保存一条整批记录（颜色留空）
@@ -8539,11 +8494,6 @@ function openTMNew(){
           estD:ed,actD:ad,rm:rm,batchMode:true,makeupLoss:_isMakeup});
         n++;
       } else {
-        var rows=rowRefs.filter(function(r){
-          return (r.vqI&&parseFloat(r.vqI.value)>0)||(r.sqI&&parseFloat(r.sqI.value)>0)||
-                 (r.rqI&&parseFloat(r.rqI.value)>0)||(r.awI&&parseFloat(r.awI.value)>0)||(parseFloat(r.upI.value)>0);
-        });
-        if(!rows.length)return alert('请至少录入一种颜色的数量或单价');
         rows.forEach(function(r,ri){
           var vq=r.vqI?parseFloat(r.vqI.value)||0:0;
           var sq=r.sqI?parseFloat(r.sqI.value)||0:0;
@@ -8646,10 +8596,12 @@ var DOC_CSS=[
   '.warn-icon{color:#DC2626;font-weight:700}'
 ].join('')
 
-function docHeader(title){
-  return '<div class="doch"><img src="'+LOGO+'" style="width:55px;height:55px;object-fit:contain"><div><div class="docn">'+CO.nm+'</div><div class="doci">地址：'+CO.addr+'　电话：'+CO.tel+'　传真：'+CO.fax+'</div></div></div><div class="doct">'+title+'</div>';
+function docHeader(title,company){
+  var co=company||CO;
+  return '<div class="doch"><img src="'+LOGO+'" style="width:55px;height:55px;object-fit:contain"><div><div class="docn">'+esc(co.nm)+'</div><div class="doci">地址：'+esc(co.addr)+'　电话：'+esc(co.tel)+'　传真：'+esc(co.fax)+'</div></div></div><div class="doct">'+title+'</div>';
 }
 function printDoc(title,body,ordNo){
+  if(typeof procPrintLabel==='function')body=procPrintLabel(title)+body;
   var parts=[
     '<!DOCTYPE html><html><head><meta charset="UTF-8">',
     '<title>'+title+'-'+ordNo+'</title>',
@@ -8659,6 +8611,184 @@ function printDoc(title,body,ordNo){
     '</body></html>'
   ];
   printHTML(parts.join(''));
+}
+
+// 加工单共用保护。只冻结生产和打印所需的字段，不复制销售价格、收款或银行资料。
+function procOrderFields(ord){
+  if(!ord)return null;
+  var out={};
+  ['id','no','ordDate','custNm','custNo','sty','fab','fabB','width','widthUnit','weight','gaugeN','gaugeS','shrinkP'].forEach(function(k){out[k]=ord[k]||'';});
+  out.colors=(ord.colors||[]).map(function(c){
+    var row={};
+    ['nm','code','yb','prodQty','vatQty','finQty','qty','unit'].forEach(function(k){row[k]=c[k]==null?'':c[k];});
+    return row;
+  });
+  return out;
+}
+function procOrder(kind,ord,cfg){
+  var issued=cfg&&cfg.status==='issued'&&cfg.procState&&cfg.procState.issued;
+  return issued&&issued.ord||ord;
+}
+function procAlign(cfg,ord){
+  cfg=cfg||{};
+  var names=cfg.procState&&cfg.procState.names;
+  if(!Array.isArray(names)||!ord)return cfg;
+  var result=Object.assign({},cfg);
+  var indices=(ord.colors||[]).map(function(c){return names.indexOf(c.nm);});
+  ['vatCode','vatRm','vatQ1','vatQ1Manual'].forEach(function(k){
+    var a=cfg[k]||[];
+    result[k]=indices.map(function(i){return i<0?undefined:a[i];});
+  });
+  return result;
+}
+function procDraft(kind,cfg,existing){
+  if(existing&&existing.revisions)cfg.revisions=existing.revisions;
+  cfg.procState={names:Array.from(document.querySelectorAll('.'+kind+'-clr-chk'),function(el){return el.value;})};
+}
+function procFreeze(kind,cfg,data){
+  var co={nm:CO.nm,addr:CO.addr,tel:CO.tel,fax:CO.fax};
+  var copy=Object.assign({},data,{ord:procOrderFields(data.ord),company:co,preparer:currentPreparer()||'—'});
+  cfg.procState.issued=JSON.parse(JSON.stringify(copy));
+  if(procEditor&&procEditor.exception)cfg.procState.exception=procEditor.exception;
+}
+
+// 对比当前编辑器与加载基线，也涵盖按钮切换、清空工序等不发出 input 事件的操作。
+var procEditor=null;
+function procFormValues(kind){
+  var controls=document.querySelectorAll('#pg input,#pg textarea,#pg select,#wd-tax,#wd-wu,#dd-wu');
+  return JSON.stringify(Array.from(controls).filter(function(e){return e.id!==kind+'-o-i';}).map(function(e){
+    return [e.id,e.type==='checkbox'?[e.value,e.checked,e.dataset.seq]:e.tagName==='BUTTON'||e.dataset.u?e.textContent:e.value,e.dataset.manual];
+  }));
+}
+function procIdentity(cfg){
+  if(!cfg||!cfg.ordId)return '';
+  // JSONB 读回时键序会变，时间戳和自动分配的主键也可能是服务器补的。
+  return JSON.stringify(cfg,function(k,v){
+    if(!v||typeof v!=='object'||Array.isArray(v))return v;
+    var copy=Object.create(null);
+    Object.keys(v).sort().forEach(function(key){
+      if(v===cfg&&(key==='id'||key==='createdAt'||key==='updatedAt'||v[key]==null||v[key]===''))return;
+      copy[key]=v[key];
+    });
+    return copy;
+  });
+}
+function procLoaded(kind,cfg){
+  var selector=document.getElementById(kind+'-o');
+  if(!selector||!selector.value){procEditor=null;return;}
+  var oid=selector.value;
+  var ord=DB.orders.find(function(o){return o.id===oid;});
+  procEditor={kind:kind,el:selector,oid:oid,key:window['_'+kind+'ActiveTaskKey'],
+    identity:procIdentity(cfg),locked:!!(cfg&&cfg.status==='issued'),
+    source:JSON.stringify(procOrderFields(ord)),baseline:procFormValues(kind)};
+  var old=document.getElementById('proc-old-note');if(old)old.remove();
+  if(cfg&&cfg.ordId&&(!cfg.procState||!cfg.procState.names||(procEditor.locked&&!cfg.procState.issued))){
+    var note=document.createElement('div');
+    note.id='proc-old-note';
+    note.style.cssText='padding:9px 14px;margin:6px 0;background:#fff1e8;color:#923810;font-size:12px;border:1px solid #ffc59c;border-radius:6px';
+    note.textContent='历史单未保存完整的下达快照。颜色、数量及规格请对照当时发给工厂的原件核实。'+(procEditor.locked?'重打仅供核对。':'请确认每一行后再下达。');
+    var panel=document.getElementById(kind+'-task-panel');if(panel)panel.after(note);
+  }
+}
+function procEditing(){
+  return procEditor&&procEditor.el.isConnected&&!procEditor.locked&&procEditor.baseline!==procFormValues(procEditor.kind);
+}
+function procCanLeave(){
+  if(!procEditing())return true;
+  return confirm('当前加工单还有未保存的内容。\n\n点“取消”留在本单，可先保存草稿。\n点“确定”放弃未保存的修改并切换。');
+}
+window.addEventListener('beforeunload',function(e){
+  if(procEditing()){e.preventDefault();e.returnValue='';}
+});
+function procCanSave(kind,cfg,unlock){
+  var state=procEditor;
+  if(!state||state.kind!==kind||!state.el.isConnected||state.oid!==state.el.value||
+     state.key!==window['_'+kind+'ActiveTaskKey']||state.identity!==procIdentity(cfg)||
+     (!!unlock)!==!!(cfg&&cfg.status==='issued')){
+    alert('加工单已切换或被更新，不能覆盖。请先复制未保存的内容，再重新打开核对。');
+    return false;
+  }
+  if(state.el.dataset.searchPending==='1'){
+    alert('请先从下拉列表选定销售订单，或按 Esc 恢复原单。');return false;
+  }
+  var current=DB.orders.find(function(o){return o.id===state.oid;});
+  if(!unlock&&state.source!==JSON.stringify(procOrderFields(current))){
+    alert('销售订单已更新。请先复制未保存的内容，再重新选单核对颜色和数量。');return false;
+  }
+  return true;
+}
+function procReprint(kind,legacy){
+  var selector=document.getElementById(kind+'-o');
+  var cfg=kind==='wd'?getActiveWDCfg(selector.value):getActiveDDCfg(selector.value);
+  if(!procCanSave(kind,cfg,true))return;
+  var data=cfg.procState&&cfg.procState.issued;
+  if(!data||!data.ord){
+    if(confirm('这张历史单没有完整快照，当前内容可能与原件不同。请对照原件逐色核实。\n是否打印带“历史核对件”标识的副本？'))legacy();
+    return;
+  }
+  if(kind==='wd')printDoc('织厂加工单',buildWH(data),data.ord.no);
+  else printDoc('染整加工单',buildDH(data),data.ord.no);
+}
+function procPrintLabel(title){
+  var kind=title==='织厂加工单'?'wd':title==='染整加工单'?'dd':'';
+  if(!kind||!procEditor||procEditor.kind!==kind||!procEditor.el.isConnected)return '';
+  var cfg=DB.load(kind).find(function(r){return r.ordId===procEditor.key;});
+  if(cfg&&cfg.status==='issued'&&cfg.procState&&cfg.procState.issued)return '';
+  var label=cfg&&cfg.status==='issued'?'历史核对件 · 缺少下达快照，请核对原件':'草稿 · 尚未下达';
+  return '<div style="color:#b45309;text-align:center;font-size:11pt;font-weight:bold">'+label+' · 请勿用于生产</div>';
+}
+function procValidate(kind,data){
+  function fail(msg){alert(msg);return false;}
+  if(!data||!data.ord)return fail('请先选择销售订单');
+  var weave=kind==='wd',ord=data.ord;
+  var active=weave?getActiveWDCfg(ord.id):getActiveDDCfg(ord.id);
+  if(!procCanSave(kind,active))return false;
+  procEditor.exception=null;
+  if(!String(data.facNm||'').trim())return fail('请先选择加工厂');
+  if(!data.due)return fail('请填写加工厂交期');
+  var steps=weave?['织布']:selectedDDSteps();
+  if(!steps.length)return fail('请至少选择一道加工工序');
+  var lines=weave?data.selectedColors.map(function(n){return {nm:n,q1:data.colorKgMap[n]};}):data.vatColors;
+  if(!lines.length)return fail('请至少勾选一个要加工的颜色');
+  var tasks=(weave?getWDTasks(ord.id):getDDTasks(ord.id)).filter(function(t){
+    return t.status==='issued'&&t.ordId!==procEditor.key;
+  });
+  var warnings=[],unknown=new Set();
+  function kg(n){return Number(n.toFixed(4));}
+  for(var line of lines){
+    var c=ord.colors.filter(function(row){return row.nm===line.nm;});
+    if(!line.nm.trim()||c.length!==1)return fail('销售订单中的颜色名称缺失或重复，请先核对：'+line.nm);
+    var q=Number(line.q1);
+    if(!Number.isFinite(q)||q<=0||!/^(?:\d+\.?\d*|\.\d+)$/.test(String(line.q1).trim()))return fail(line.nm+' 的加工公斤数必须大于 0，请填写有效数字。');
+    var color=c[0];
+    var base=Number(color.finQty||(!weave&&color.vatQty)||color.prodQty||(!/米|码|yard|^m$/i.test(color.unit||'')&&color.qty)||0);
+    for(var step of steps){
+      var sum=0;
+      for(var t of tasks){
+        if(!weave&&!(t.procOrder||[]).includes(step))continue;
+        var snap=t.procState&&t.procState.issued;
+        var selected=weave?t.selectedColors:t.selectedVatColors;
+        if(!Array.isArray(selected)){unknown.add(t.facNm||'历史单');continue;}
+        if(!selected.includes(line.nm))continue;
+        var item=!weave&&snap&&(snap.vatColors||[]).find(function(v){return v.nm===line.nm;});
+        var oldQty=weave?(t.colorKgMap||{})[line.nm]:item&&item.q1;
+        if(!(Number(oldQty)>0)){unknown.add(t.facNm||'历史单');continue;}
+        sum+=Number(oldQty);
+      }
+      if(base>0&&sum+q>base+0.000001){
+        warnings.push(line.nm+' / '+step+'：计划 '+base+'，已下 '+kg(sum)+'，本次 '+q+'，超出 '+kg(sum+q-base)+' KG');
+      }else if(sum>0&&!(base>0)){
+        warnings.push(line.nm+' / '+step+'：已有 '+kg(sum)+' KG，未找到计划公斤数，本次 '+q+' KG');
+      }
+    }
+  }
+  if(unknown.size&&!confirm('同工序有历史加工单缺少分色数量（'+Array.from(unknown).join('、')+'）。请核对原件，确认本次不会重复下达。'))return false;
+  if(warnings.length){
+    var reason=prompt('可能重复或超量下达\n'+warnings.join('\n')+'\n\n请先核对余量。确需补织、返工或额外用量时填写原因，取消可返回修改。');
+    if(!reason||!reason.trim())return false;
+    procEditor.exception={reason:reason.trim(),details:warnings};
+  }
+  return true;
 }
 
 // ═══ DOC: WEAVING ═══
@@ -8743,7 +8873,9 @@ function pgDW(){
   var facSel=mkSelect('wd-f',[{v:'',l:'请选择织厂'}].concat(DB.facts.filter(function(f){var ps=f.prcs||[];return ps.indexOf('织厂')>=0||ps.indexOf('织布厂')>=0;}).map(function(f){return{v:f.nm,l:f.nm+(f.contact?' · '+f.contact:'')};})),'');
   facSel.onchange=function(){
     var fnm=this.value;var fac=facts.find(function(f){return f.nm===fnm;});
-    if(fac){var ctEl=document.getElementById('wd-ct');if(ctEl&&(fac.ct||fac.contact))ctEl.value=fac.ct||fac.contact;}
+    var ctEl=document.getElementById('wd-ct');if(ctEl)ctEl.value=fac?(fac.ct||fac.contact||''):'';
+    // 同一销售单拆给不同织厂时，不能沿用上一家织厂的投纱量。
+    var yqEl=document.getElementById('wd-yq');if(yqEl)yqEl.value='';
     fillWDYarnKG();
   };
   var cb=document.createElement('div');cb.style.cssText='display:flex;flex-direction:column;gap:0';
@@ -8775,6 +8907,8 @@ function pgDW(){
     return i;
   }
   function resetWDFormForOrder(){
+    var preview=document.getElementById('wprv');if(preview)preview.innerHTML='';
+    document.querySelectorAll('#wd-f option[data-history],#wd-ra-sel option[data-history]').forEach(function(opt){opt.remove();});
     ['wd-f','wd-ct','wd-du','wd-pr','wd-sh2','wd-yq','wd-ra','wd-ra-nm','wd-ra-ct','wd-ra-ph','wd-ra-sel','wd-note','wd-rm'].forEach(function(id){
       var el=document.getElementById(id);if(el)el.value='';
     });
@@ -8809,13 +8943,18 @@ function pgDW(){
       var active=cfg.ordId===window._wdActiveTaskKey;
       btn.textContent=wdTaskLabel(cfg,idx);
       btn.style.cssText='padding:5px 10px;border:1px solid '+(active?'#2563EB':'#CBD5E1')+';background:'+(active?'#DBEAFE':'#fff')+';color:'+(active?'#1D4ED8':'#475569')+';border-radius:999px;font-size:11px;font-weight:700;cursor:pointer';
-      btn.onclick=function(){window._wdActiveTaskKey=cfg.ordId;if(ordSel.onchange)ordSel.onchange();};
+      btn.onclick=function(){
+        if(cfg.ordId===window._wdActiveTaskKey||!procCanLeave())return;
+        window._wdActiveTaskKey=cfg.ordId;
+        if(ordSel.onchange)ordSel.onchange();
+      };
       p.appendChild(btn);
     });
     var add=document.createElement('button');add.type='button';
     add.textContent='+ 新增织厂单';
     add.style.cssText='margin-left:auto;padding:5px 12px;border:1px solid #2563EB;background:#2563EB;color:#fff;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer';
     add.onclick=function(){
+      if(!procCanLeave())return;
       window._wdActiveTaskKey=wdNewTaskKey(oid);
       if(ordSel.onchange)ordSel.onchange();
       showToast('已新增一张织厂单，填写后保存草稿','success');
@@ -8855,12 +8994,12 @@ function pgDW(){
       meta.style.cssText='margin-right:auto;font-size:11px;color:#64748B';
       meta.textContent='本单已下达给织厂'+(cfg.issuedAt?' · '+cfg.issuedAt.slice(0,16).replace('T',' '):'')+'，当前为只读。';
       bar.appendChild(meta);
-      bar.appendChild(mkBtn('\uD83D\uDDA8 重新打印','btn boo',prtW));
+      bar.appendChild(mkBtn('\uD83D\uDDA8 重新打印','btn boo',function(){procReprint('wd',prtW);}));
       bar.appendChild(mkBtn('解锁修改','btn bs',unlockWDcfg));
     }else{
-      bar.appendChild(mkBtn('\uD83D\uDCBE 保存草稿','btn bgn',function(){saveWDcfg();showToast('织厂加工单草稿已保存','success');}));
-      bar.appendChild(mkBtn('预览单据','btn bp',function(){saveWDcfg();prvW();}));
-      bar.appendChild(mkBtn('\uD83D\uDDA8 打印/PDF','btn boo',function(){saveWDcfg();prtW();}));
+      bar.appendChild(mkBtn('\uD83D\uDCBE 保存草稿','btn bgn',function(){if(saveWDcfg())showToast('织厂加工单草稿已保存','success');}));
+      bar.appendChild(mkBtn('预览单据','btn bp',function(){if(saveWDcfg())prvW();}));
+      bar.appendChild(mkBtn('\uD83D\uDDA8 打印/PDF','btn boo',function(){if(saveWDcfg())prtW();}));
       bar.appendChild(mkBtn('确认下达给织厂','btn by',issueWDcfg));
     }
   }
@@ -8927,7 +9066,7 @@ function pgDW(){
     noScroll2(editI);
     editI.onblur=function(){numSpan.textContent=this.value||'—';this.style.display='none';tag2.style.display='flex';};
     editI.onkeydown=function(e){if(e.key==='Enter'||e.key==='Escape')this.blur();};
-    tag2.onclick=function(){this.style.display='none';editI.style.display='block';editI.focus();editI.select();};
+    tag2.onclick=function(){if(editI.disabled)return;this.style.display='none';editI.style.display='block';editI.focus();editI.select();};
     tag2.onmouseover=function(){tip2.style.opacity='1';this.style.background='#EDE9FE';};
     tag2.onmouseout=function(){tip2.style.opacity='0';this.style.background='#fff';};
     tag2.appendChild(numSpan);tag2.appendChild(unitEl);
@@ -8970,18 +9109,17 @@ function pgDW(){
   var raNmSel=mkSelect('wd-ra-sel',[{v:'',l:'请选择交胚目标厂'}].concat(facts.filter(function(f){var ps=f.prcs||[];return ps.indexOf('染厂')>=0||ps.indexOf('印花厂')>=0||ps.indexOf('后整理厂')>=0;}).map(function(f){return{v:f.nm,l:f.nm};})),'');
   raNmSel.style.cssText='padding:7px 10px;border:1.5px solid rgba(0,0,0,.12);border-radius:6px;font-size:12px;background:#fff;width:100%;box-sizing:border-box;outline:none;cursor:pointer';
   raNmSel.onchange=function(){
-    var fnm=this.value;var fac=facts.find(function(f){return f.nm===fnm;});
-    if(fac){
-      var raEl=document.getElementById('wd-ra');if(raEl)raEl.value=fac.addr||'';
-      var raNmEl=document.getElementById('wd-ra-nm');if(raNmEl)raNmEl.value=fac.nm||'';
-      var raCtEl=document.getElementById('wd-ra-ct');if(raCtEl)raCtEl.value=fac.contact||fac.ct||'';
-      var raPhEl=document.getElementById('wd-ra-ph');if(raPhEl)raPhEl.value=fac.ph||'';
-    }
+    var fnm=this.value;var fac=facts.find(function(f){return f.nm===fnm;})||{};
+    raInp.value=fac.ad||fac.addr||'';
+    raNmInp.value=fnm;
+    document.getElementById('wd-ra-ct').value=fac.contact||fac.ct||'';
+    document.getElementById('wd-ra-ph').value=fac.ph||'';
   };
   g3.appendChild(dF('交胚地址（胚布交给染厂）',raNmSel,2));
   g3.appendChild(dF('收货联系人',dInp2('wd-ra-ct','','联系人'),1));
   g3.appendChild(dF('收货电话',dInp2('wd-ra-ph','','电话'),1));
   var raInp=dInp2('wd-ra','','具体地址（自动带入）');
+  g3.appendChild(dF('交胚详细地址',raInp,4));
   var raNmInp=dInp2('wd-ra-nm','','');raNmInp.type='hidden';
   g3.appendChild(raNmInp);
   cb.appendChild(dSec2('📦  交胚地址','#EFF6FF','#BFDBFE','#1D4ED8',g3));
@@ -8990,19 +9128,15 @@ function pgDW(){
   var g4=document.createElement('div');
   var clrHdr4=document.createElement('div');clrHdr4.style.cssText='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px';
   clrHdr4.innerHTML='<span style="font-size:11px;color:#D97706">默认全选，可取消不需要的</span>';
-  var selAllBtn4=document.createElement('button');selAllBtn4.type='button';selAllBtn4.textContent='全选/取消';
+  var selAllBtn4=document.createElement('button');selAllBtn4.type='button';selAllBtn4.id='wd-clr-all';selAllBtn4.textContent='全选/取消';
   selAllBtn4.style.cssText='font-size:11px;color:#D97706;background:none;border:none;cursor:pointer;padding:0';
   selAllBtn4.onclick=function(){
     var cbs=document.querySelectorAll('.wd-clr-chk');
     var allChk=Array.from(cbs).every(function(c){return c.checked;});
-    cbs.forEach(function(c){c.checked=!allChk;updateClrStyle(c);});
+    cbs.forEach(function(c){c.checked=!allChk;c.onchange();});
   };
   clrHdr4.appendChild(selAllBtn4);g4.appendChild(clrHdr4);
   var clrGrid4=document.createElement('div');clrGrid4.id='wd-clr-chks';clrGrid4.style.cssText='display:flex;flex-wrap:wrap;gap:8px';g4.appendChild(clrGrid4);
-  function updateClrStyle(cb4){
-    var lbl4=cb4.closest('label')||cb4.parentElement;
-    if(lbl4){lbl4.style.borderColor=cb4.checked?'#F59E0B':'#E5E7EB';lbl4.style.background=cb4.checked?'#fff':'#f9f9f9';}
-  }
   function rebuildClrChks(ord){
     clrGrid4.innerHTML='';
     if(!ord||!ord.colors)return;
@@ -9014,6 +9148,7 @@ function pgDW(){
       tick4.innerHTML='<span style="color:#fff;font-size:11px;font-weight:700">✓</span>';
       ck4.onchange=function(){
         var checked4=this.checked;
+        tick4.firstElementChild.style.visibility=checked4?'visible':'hidden';
         tick4.style.background=checked4?'#F59E0B':'#E5E7EB';
         lbl4.style.borderColor=checked4?'#F59E0B':'#E5E7EB';
         lbl4.style.background=checked4?'#fff':'#f9f9f9';
@@ -9027,7 +9162,7 @@ function pgDW(){
       var kgWrap=document.createElement('div');kgWrap.style.cssText='display:flex;flex-direction:column;align-items:center;margin-left:4px';
       var kgLbl=document.createElement('div');kgLbl.style.cssText='font-size:9px;color:#D97706;margin-bottom:2px';kgLbl.textContent='KG';
       var kgInp=document.createElement('input');kgInp.type='text';kgInp.className='wd-clr-kg';kgInp.dataset.nm=c.nm;
-      var wLive=String(c.finQty||c.prodQty||c.qty||''); // 销售订单最新数量(同口径)
+      var wLive=String(c.finQty||c.prodQty||(c.unit==='米'?'':c.qty)||''); // 米数不能直接当公斤数
       kgInp.dataset.live=wLive;kgInp.dataset.manual='0';
       kgInp.value=wLive;kgInp.placeholder='KG'; // 初值=销售最新;若有存档手动值,下面回填阶段覆盖
       kgInp.style.cssText='width:60px;padding:3px 5px;border:1px solid #F59E0B;border-radius:4px;font-size:12px;text-align:center;background:#FFFBEB;outline:none';
@@ -9088,20 +9223,30 @@ function pgDW(){
     var ct=document.getElementById('wd-ct');
     if(ct&&!ct.value&&fac)ct.value=fac.ct||fac.contact||'';
   }
+  function restoreWDFactory(selector,name){
+    if(name&&!Array.from(selector.options).some(function(opt){return opt.value===name;})){
+      var option=new Option(name+' · 历史记录',name);
+      option.dataset.history='1';
+      selector.appendChild(option);
+    }
+    selector.value=name||'';
+  }
   function fillWDYarnKG(){
-    var ordNo=(document.getElementById('wd-o')||{}).value;
+    var ord=DB.orders.find(function(o){return o.id===ordSel.value;});
     var facNm=(document.getElementById('wd-f')||{}).value;
-    if(!ordNo||!facNm)return;
+    if(!ord||!facNm)return;
     var yqEl=document.getElementById('wd-yq');
     if(!yqEl||yqEl.value)return;
+    // 发料记录只关联销售单与厂名。同厂已有批次时无法推断本批投纱量。
+    if(getWDTasks(ord.id).some(function(w){return w.ordId!==window._wdActiveTaskKey&&w.facNm===facNm;}))return;
     var sent=0,ret=0;
     (DB.yarnouts||[]).forEach(function(r){
-      if(r.ordNo!==ordNo||r.factory!==facNm)return;
+      if(!r||r.factory!==facNm||!orderRefMatches(r,ord))return;
       if(r.type==='out')sent+=parseFloat(r.kg)||0;
       else if(r.type==='ret')ret+=parseFloat(r.kg)||0;
     });
     var net=Math.max(0,sent-ret);
-    if(net>0)yqEl.value=net.toFixed(1);
+    if(net>0)yqEl.value=String(Number(net.toFixed(3)));
   }
 
   ordSel.onchange=function(){
@@ -9117,6 +9262,8 @@ function pgDW(){
       if(window._wdCurrentTaskKey&&wdBaseOrdId(window._wdCurrentTaskKey)===oid)resetWDFormForOrder();
       window._wdCurrentTaskKey=taskKey;
     }
+    var cfg=getActiveWDCfg(oid)||{};
+    ord=procOrder('wd',ord,cfg);
     renderWDTaskPanel(oid);
     // Update fabric display
     var fabEl=document.getElementById('wd-fab-text');var cnoEl=document.getElementById('wd-cno-tag');
@@ -9140,28 +9287,27 @@ function pgDW(){
     // Rebuild color checkboxes
     rebuildClrChks(ord);
     // Load saved config from wdocs
-    var cfg=getActiveWDCfg(oid)||{};
     var hasSavedCfg=!!cfg.ordId;
     if(hasSavedCfg){
-      var ff=document.getElementById('wd-f');if(ff&&cfg.facNm)ff.value=cfg.facNm;
+      restoreWDFactory(facSel,cfg.facNm);
       var ct=document.getElementById('wd-ct');if(ct)ct.value=cfg.ct||'';
       var du=document.getElementById('wd-du');if(du)du.value=cfg.due||'';
       var pr=document.getElementById('wd-pr');if(pr)pr.value=cfg.pr||'';
       var ls=document.getElementById('wd-sh2');if(ls)ls.value=cfg.ls||'';
       var yqEl=document.getElementById('wd-yq');if(yqEl)yqEl.value=cfg.yq||'';
       var raEl=document.getElementById('wd-ra');if(raEl)raEl.value=cfg.ra||'';
-      var raNmEl=document.getElementById('wd-ra-nm');if(raNmEl)raNmEl.value=cfg.raNm||'';
+      var raNmEl=document.getElementById('wd-ra-nm');if(raNmEl)raNmEl.value=cfg.raNm||cfg.raSelNm||'';
       var raCtEl=document.getElementById('wd-ra-ct');if(raCtEl)raCtEl.value=cfg.raCt||'';
       var raPhEl=document.getElementById('wd-ra-ph');if(raPhEl)raPhEl.value=cfg.raPh||'';
       // FIX: restore 交胚地址下拉
-      var raSelEl=document.getElementById('wd-ra-sel');if(raSelEl&&cfg.raSelNm)raSelEl.value=cfg.raSelNm;
-      var noteEl=document.getElementById('wd-note');if(noteEl)noteEl.value=cfg.note||noteEl.value;
+      restoreWDFactory(raNmSel,cfg.raSelNm||cfg.raNm);
+      var noteEl=document.getElementById('wd-note');if(noteEl)noteEl.value=cfg.note||'';
       var rmEl=document.getElementById('wd-rm');if(rmEl)rmEl.value=cfg.rm||'';
       var taxEl=document.getElementById('wd-tax');
       if(taxEl&&cfg.taxType){taxEl.textContent=cfg.taxType;taxEl.dataset.tax=cfg.taxType==='含税'?'incl':'excl';}
-      var selectedMap={};
+      var selectedMap=Object.create(null);
       (cfg.selectedColors||[]).forEach(function(nm){selectedMap[nm]=true;});
-      var hasSelected=(cfg.selectedColors||[]).length>0;
+      var hasSelected=Array.isArray(cfg.selectedColors);
       document.querySelectorAll('.wd-clr-chk').forEach(function(cb){
         if(hasSelected)cb.checked=!!selectedMap[cb.value];
         if(cb.onchange)cb.onchange();
@@ -9174,7 +9320,7 @@ function pgDW(){
         var hasSaved=cfg.colorKgMap&&cfg.colorKgMap[nm]!=null&&cfg.colorKgMap[nm]!=='';
         var wasManual=!!manMap[nm];
         if(wIssued){if(hasSaved){inp.value=cfg.colorKgMap[nm];}inp.dataset.manual=wasManual?'1':'0';}
-        else if(wasManual&&hasSaved){inp.value=cfg.colorKgMap[nm];inp.dataset.manual='1';}
+        else if(wasManual){inp.value=hasSaved?cfg.colorKgMap[nm]:'';inp.dataset.manual='1';}
         // 未手动→不覆盖,保持初值(销售订单最新量)
         var hf=inp.parentElement&&inp.parentElement.querySelector('.wd-kg-hint');
         if(hf){var man=inp.dataset.manual==='1',lv=inp.dataset.live||'';
@@ -9191,7 +9337,7 @@ function pgDW(){
       var specChanged=hasCfgSpec&&Object.keys(ordSpecs).some(function(k){
         return ordSpecs[k]&&cfgSpecs[k]&&String(ordSpecs[k]).trim()!==String(cfgSpecs[k]).trim();
       });
-      if(specChanged){
+      if(!wIssued&&specChanged){
         var msg='检测到销售订单规格已更新：\n';
         var labels={'wd-gn':'针数','wd-gs':'寸数','wd-wd':'幅宽','wd-wt':'克重','wd-sh':'缩水'};
         Object.keys(ordSpecs).forEach(function(k){
@@ -9211,12 +9357,6 @@ function pgDW(){
       } else {
         applySpecToDOM(ordSpecs, ord&&ord.widthUnit);
       }
-      // Restore factory contact
-      if(cfg.facNm&&!cfg.ct){var fac=DB.facts.find(function(f){return f.nm===cfg.facNm;});if(fac&&ct)ct.value=fac.ct||fac.contact||'';}
-      if(!cfg.facNm){
-        applyWDFactoryIfEmpty(latestYarnIssueFactoryForWD(ord));
-      }
-      fillWDYarnKG();
     }
     // ── 兜底自动填充：即使没有保存过的 cfg（首次为该订单生成织厂加工单）──
     // 之前的 bug：cfg 为 undefined 时整个 if(cfg) 块都跳过，导致织厂/投纱量空白
@@ -9226,6 +9366,7 @@ function pgDW(){
     }
     renderWDActions(cfg);
     setWDReadOnly(cfg&&cfg.status==='issued');
+    procLoaded('wd',hasSavedCfg?cfg:null);
   };
   // Trigger if already has value
   if(ordSel.value)ordSel.onchange();
@@ -9233,15 +9374,16 @@ function pgDW(){
 card.appendChild(cb);pg.appendChild(card);
   var prv=document.createElement('div');prv.id='wprv';pg.appendChild(prv);
 }
-function saveWDcfg(){
+function saveWDcfg(issueData){
   var oid=(document.getElementById('wd-o')||{value:''}).value;
   if(!oid)return;
   var taxEl=document.getElementById('wd-tax');
   var wuEl=document.getElementById('wd-wu');
   var taskKey=ensureWDTaskKey(oid);
-  var l=DB.wdocs||[];
+  var l=(DB.wdocs||[]).slice();
   var existing = null, idx = -1;
   l.forEach(function(x,i){if(x.ordId===taskKey){existing=x;idx=i;}});
+  if(!procCanSave('wd',existing))return false;
   var cfg={
     ordId:taskKey,
     facNm:(document.getElementById('wd-f')||{value:''}).value,
@@ -9252,6 +9394,7 @@ function saveWDcfg(){
     status:(existing&&existing.status)||'draft',
     issuedAt:existing&&existing.issuedAt||'',
     unlockReason:existing&&existing.unlockReason||'',
+    revisions:existing&&existing.revisions||[],
     ls:(document.getElementById('wd-sh2')||{value:''}).value,
     yq:(document.getElementById('wd-yq')||{value:''}).value,
     gaugeN:(document.getElementById('wd-gn')||{value:''}).value,
@@ -9272,23 +9415,28 @@ function saveWDcfg(){
     colorKgManualMap:(function(){var map={};document.querySelectorAll('.wd-clr-kg').forEach(function(inp){if(inp.dataset.nm)map[inp.dataset.nm]=(inp.dataset.manual==='1');});return map;})()
   };
   if(existing && existing.id) cfg.id = existing.id;
+  procDraft('wd',cfg,existing);
+  if(issueData){
+    cfg.status='issued';
+    cfg.issuedAt=new Date().toISOString();
+    procFreeze('wd',cfg,issueData);
+  }
   if(idx>=0)l[idx]=cfg;else l.push(cfg);
   DB.wdocs=l;
+  procLoaded('wd',cfg);
   if(window._renderWDTaskPanel)window._renderWDTaskPanel(oid);
+  return cfg;
 }
 function issueWDcfg(){
   var oid=(document.getElementById('wd-o')||{value:''}).value;
   if(!oid)return alert('请先选择订单');
+  var data=getWD();
+  if(!procValidate('wd',data))return;
   if(!confirm('确认下达给织厂？\n\n下达后本张织厂单会锁定：订单、织厂、规格、颜色KG、交期、交胚地址、单价和备注。\n如需修改，必须先解锁并填写原因。'))return;
-  saveWDcfg();
-  var key=ensureWDTaskKey(oid), l=DB.wdocs||[];
-  var cfg=l.find(function(x){return x.ordId===key;});
+  var cfg=saveWDcfg(data);
   if(!cfg)return;
-  cfg.status='issued';
-  cfg.issuedAt=new Date().toISOString();
-  DB.wdocs=l;
+  var key=cfg.ordId;
   try{if(typeof logAction==='function'){var _bo=(DB.orders||[]).find(function(o){return o.id===wdBaseOrdId(key);});logAction('下达','织厂加工单',(_bo&&_bo.no)||key,(cfg.facNm||'')+' '+(cfg.specWd?cfg.specWd:''));}}catch(e){}
-  if(window._renderWDTaskPanel)window._renderWDTaskPanel(oid);
   var s=document.getElementById('wd-o');if(s&&s.onchange)s.onchange();
   showToast('织厂加工单已下达并锁定','success');
 }
@@ -9312,12 +9460,15 @@ function unlockWDcfg(){
   if(!oid)return;
   var reason=prompt('请输入解锁修改原因：');
   if(!reason||!reason.trim())return;
-  var key=ensureWDTaskKey(oid), l=DB.wdocs||[];
-  var cfg=l.find(function(x){return x.ordId===key;});
-  if(!cfg)return;
+  var key=ensureWDTaskKey(oid), l=(DB.wdocs||[]).slice();
+  var idx=l.findIndex(function(x){return x.ordId===key;});
+  if(idx<0||!procCanSave('wd',l[idx],true))return;
+  var cfg=JSON.parse(JSON.stringify(l[idx]));
   _archiveIssuedRevision(cfg,reason); // 解锁前先把已下达版存档(版本留痕)
+  if(cfg.procState)delete cfg.procState.issued;
   cfg.status='draft';
   cfg.unlockReason=reason.trim();
+  l[idx]=cfg;
   DB.wdocs=l;
   try{if(typeof logAction==='function'){var _bo=(DB.orders||[]).find(function(o){return o.id===wdBaseOrdId(key);});logAction('解锁修改','织厂加工单',(_bo&&_bo.no)||key,reason.trim());}}catch(e){}
   if(window._renderWDTaskPanel)window._renderWDTaskPanel(oid);
@@ -9330,7 +9481,7 @@ function setDWord(id){
 }
 function getWD(){
   var oid=(document.getElementById('wd-o')||{value:''}).value;
-  var ord=DB.orders.find(function(o){return o.id===oid;});if(!ord)return null;
+  var ord=procOrder('wd',DB.orders.find(function(o){return o.id===oid;}),getActiveWDCfg(oid));if(!ord)return null;
   var taxEl=document.getElementById('wd-tax');
   var wuEl=document.getElementById('wd-wu');
   return{
@@ -9358,7 +9509,7 @@ function getWD(){
     selectedColors:(function(){
       var checks=document.querySelectorAll('.wd-clr-chk');
       var sel=[];checks.forEach(function(cb){if(cb.checked)sel.push(cb.value);});
-      return sel.length?sel:null; // null=全选
+      return sel;
     })(),
     colorKgMap:(function(){
       var map={};
@@ -9387,7 +9538,7 @@ function buildWH(d){
   var allColors=ord.colors||[];
   var printColors=d.selectedColors?allColors.filter(function(c){return d.selectedColors.indexOf(c.nm)>=0;}):allColors;
   var clrRows=printColors.map(function(c,idx){
-    var ovKg=d.colorKgMap&&d.colorKgMap[c.nm];var pq=parseFloat(ovKg||c.prodQty)||0;total+=pq;
+    var ovKg=d.colorKgMap&&d.colorKgMap[c.nm];var pq=Number(ovKg||(!d.colorKgMap&&c.prodQty)||'')||0;total+=pq;
     var bg=idx%2===1?'background:#f8f9ff;':'';
     return '<tr style="border-bottom:1px solid #f0f0f0;'+bg+'">'+
       '<td style="text-align:center;padding:6px 12px;font-size:11px">'+esc(c.nm||'')+'</td>'+
@@ -9419,7 +9570,7 @@ function buildWH(d){
 
   var taxLabel2=(d.taxType==='含税'||d.taxType==='incl')?'含税':'不含税';
 
-  return '<div>'+docHeader('织厂加工单')+
+  return '<div>'+docHeader('织厂加工单',d.company)+
   '<div style="text-align:center;font-size:8pt;color:#999;letter-spacing:3px;margin:-2px 0 5px">WEAVING ORDER</div>'+
 
   // ── 信息区：两行，去掉联络人 ──
@@ -9453,10 +9604,11 @@ function buildWH(d){
   '<div class="sec-purple" style="margin:0;border-radius:0;border-left:none;border-right:none">'+
     '<div style="color:#6D28D9;font-size:9px;font-weight:700;letter-spacing:1px;margin-bottom:6px">规格参数</div>'+
     '<div style="display:grid;grid-template-columns:1fr 1.8fr 0.8fr 0.8fr 1fr;gap:10px;align-items:end">'+
-      '<div><div style="font-size:9px;color:#6D28D9;margin-bottom:3px">针数 / 寸数</div><div style="font-size:13px;font-weight:700;color:#111">'+gs+'</div></div>'+
-      '<div><div style="font-size:9px;color:#6D28D9;margin-bottom:3px">成品规格</div><div style="font-size:13px;font-weight:700;color:#111">'+sp+'</div></div>'+
-      '<div><div style="font-size:9px;color:#6D28D9;margin-bottom:3px">投纱量</div><div style="font-size:13px;font-weight:700;color:#111">'+(d.yq?d.yq+'KG':'—')+'</div></div>'+
-      '<div><div style="font-size:9px;color:#6D28D9;margin-bottom:3px">织　损</div><div style="font-size:13px;font-weight:700;color:#111">'+(d.ls?d.ls+'%':'—')+'</div></div>'+
+      '<div><div style="font-size:9px;color:#6D28D9;margin-bottom:3px">针数 / 寸数</div><div style="font-size:13px;font-weight:700;color:#111">'+esc(gs)+'</div></div>'+
+      '<div><div style="font-size:9px;color:#6D28D9;margin-bottom:3px">成品规格</div><div style="font-size:13px;font-weight:700;color:#111">'+esc(sp)+'</div>'+
+        (d.shrink?'<div style="font-size:11px;color:#333">缩水率 '+esc(String(d.shrink).replace(/[%％]\s*$/,''))+'%</div>':'')+'</div>'+
+      '<div><div style="font-size:9px;color:#6D28D9;margin-bottom:3px">投纱量</div><div style="font-size:13px;font-weight:700;color:#111">'+(d.yq?esc(d.yq)+'KG':'—')+'</div></div>'+
+      '<div><div style="font-size:9px;color:#6D28D9;margin-bottom:3px">织　损</div><div style="font-size:13px;font-weight:700;color:#111">'+(d.ls?esc(String(d.ls).replace(/[%％]\s*$/,''))+'%':'—')+'</div></div>'+
       '<div><div style="font-size:9px;color:#6D28D9;margin-bottom:3px">单价（'+taxLabel2+'）</div><div style="font-size:13px;font-weight:700;color:#C41E3A">¥'+esc(d.pr||'')+'</div></div>'+
     '</div>'+
   '</div>'+
@@ -9471,7 +9623,7 @@ function buildWH(d){
   '<tbody>'+clrRows+empRows+
   '<tr style="background:#f0f0f0;border-top:2px solid #aaa">'+
     '<td colspan="2" style="font-weight:700;text-align:right;padding:6px 12px;font-size:10px;color:#555">TOTAL</td>'+
-    '<td style="font-weight:700;text-align:center;font-size:11px;padding:6px 12px">'+(total||'')+'</td>'+
+    '<td style="font-weight:700;text-align:center;font-size:11px;padding:6px 12px">'+(Number(total.toFixed(6))||'')+'</td>'+
   '</tr>'+
   '</tbody></table>'+
 
@@ -9503,7 +9655,7 @@ function buildWH(d){
       '<div style="margin-top:20px;border-bottom:1px solid #bbb;margin-bottom:4px"></div>'+
       '<div style="font-size:8px;color:#aaa">签字：________________　日期：________</div></div>'+
     '<div class="sgc"><div style="font-size:8px;color:#999;font-weight:700;letter-spacing:1px;margin-bottom:4px">制　单</div>'+
-      '<div style="font-size:11px;font-weight:700;margin-bottom:4px">'+esc(currentPreparer())+'</div>'+
+      '<div style="font-size:11px;font-weight:700;margin-bottom:4px">'+esc(d.preparer||currentPreparer())+'</div>'+
       '<div style="border-bottom:1px solid #bbb;margin-bottom:4px"></div>'+
       '<div style="font-size:8px;color:#aaa">签字：________________　日期：________</div></div>'+
     '<div class="sgc"><div style="font-size:8px;color:#999;font-weight:700;letter-spacing:1px;margin-bottom:4px">织厂确认</div>'+
@@ -9582,21 +9734,18 @@ function pgDD(){
   var ords=DB.orders.filter(function(o){if(o.status==='cancelled')return false;if(_ddOrdIds[o.id])return true;return !isOrderFullyShipped(o);}).sort(function(a,b){return (a.no||'')<(b.no||'')?1:-1;});
   var card=document.createElement('div');card.className='card';
   var ch=document.createElement('div');ch.className='ch';
-  ch.innerHTML='<span class="ct">生成染整加工单</span><span style="font-size:11px;color:var(--t3)">填写后点"保存配置"，下次打开自动恢复</span>';
+  ch.innerHTML='<span class="ct">生成染整加工单</span><span style="font-size:11px;color:var(--t3)">每道委外工序可独立保存草稿，下达后锁定</span>';
   card.appendChild(ch);
   // ══ Define al, ordSel, facSel for pgDD ══
   var al=document.createElement('div');al.className='al alb';
-  al.textContent='选择订单后自动带入规格数据，填写染厂信息后保存配置。';
+  al.textContent='请选择订单，再核对工厂、工序和分色落缸量。切换前请保存草稿。';
   var ordSel=mkSearchableSelect('dd-o',ords.map(function(o){return{v:o.id,l:o.no+' | '+shortName(o.custNm||'')+(o.fab?' | '+o.fab:'')+(o.colors&&o.colors.length?' ('+o.colors.length+'色)':'')};}),'','输入订单号/客户名搜索');
   var facSel=mkSelect('dd-f',[{v:'',l:'请选择染厂/印花厂/后整理厂'}].concat(DB.facts.filter(isDyeFinishFactory).map(function(f){return{v:f.nm,l:f.nm+(f.contact?' · '+f.contact:'')};})),'');
   facSel.onchange=function(){
     var fnm=this.value;var fac=DB.facts.find(function(f){return f.nm===fnm;});
-    if(fac){
-      var ctEl=document.getElementById('dd-ct');if(ctEl&&fac.ct)ctEl.value=fac.ct;
-      var phEl=document.getElementById('dd-ph');if(phEl&&fac.ph)phEl.value=fac.ph;
-    }
+    var ctEl=document.getElementById('dd-ct');if(ctEl)ctEl.value=fac&&(fac.ct||fac.contact)||'';
+    var phEl=document.getElementById('dd-ph');if(phEl)phEl.value=fac&&fac.ph||'';
   };
-  // ordSel.onchange will be set up later via _origDD
   var cb=document.createElement('div');cb.style.cssText='display:flex;flex-direction:column;gap:0';
   cb.appendChild(al);
   var taskPanel=document.createElement('div');taskPanel.id='dd-task-panel';
@@ -9612,7 +9761,7 @@ function pgDD(){
     title.style.cssText='font-size:11px;font-weight:700;color:#334155;margin-right:4px';
     title.textContent='本订单工序单：';
     p.appendChild(title);
-    if(!tasks.length){
+    if(!tasks.some(function(t){return t.ordId===window._ddActiveTaskKey;})){
       var empty=document.createElement('span');
       empty.style.cssText='font-size:11px;color:#64748B';
       empty.textContent='当前是新的工序单，保存后会独立保留';
@@ -9623,13 +9772,18 @@ function pgDD(){
       var active=cfg.ordId===window._ddActiveTaskKey;
       btn.textContent=ddTaskLabel(cfg,idx);
       btn.style.cssText='padding:5px 10px;border:1px solid '+(active?'#2563EB':'#CBD5E1')+';background:'+(active?'#DBEAFE':'#fff')+';color:'+(active?'#1D4ED8':'#475569')+';border-radius:999px;font-size:11px;font-weight:700;cursor:pointer';
-      btn.onclick=function(){window._ddActiveTaskKey=cfg.ordId;if(ordSel.onchange)ordSel.onchange();};
+      btn.onclick=function(){
+        if(window._ddActiveTaskKey===cfg.ordId||!procCanLeave())return;
+        window._ddActiveTaskKey=cfg.ordId;
+        ordSel.onchange();
+      };
       p.appendChild(btn);
     });
     var add=document.createElement('button');add.type='button';
     add.textContent='+ 新增工序单';
     add.style.cssText='margin-left:auto;padding:5px 12px;border:1px solid #2563EB;background:#2563EB;color:#fff;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer';
     add.onclick=function(){
+      if(!procCanLeave())return;
       window._ddActiveTaskKey=ddNewTaskKey(oid);
       if(ordSel.onchange)ordSel.onchange();
       showToast('已新建一个独立工序单，填写后保存','info');
@@ -9666,8 +9820,7 @@ function pgDD(){
       if(el.id==='dd-o-i')return;
       if(el.closest('#dd-task-panel'))return;
       if(el.closest('#dd-actions'))return;
-      if(isIssued){el.disabled=true;}
-      else{if(/^dd-/.test(el.id||'')||/^dv[cqr]/.test(el.id||'')||el.className==='dd-pkg-cb'||el.className==='dd-clr-chk'||(el.closest&&el.closest('#dd-proc-checks')))el.disabled=false;}
+      el.disabled=!!isIssued;
     });
     var ordInput=document.getElementById('dd-o-i');if(ordInput)ordInput.disabled=false;
     var old=document.getElementById('dd-issued-banner');if(old)old.remove();
@@ -9688,12 +9841,12 @@ function pgDD(){
       meta.style.cssText='margin-right:auto;font-size:11px;color:#64748B';
       meta.textContent='本单已下达给染厂'+(cfg.issuedAt?' · '+cfg.issuedAt.slice(0,16).replace('T',' '):'')+'，当前为只读。';
       bar.appendChild(meta);
-      bar.appendChild(mkBtn('\uD83D\uDDA8 重新打印','btn boo',prtD));
+      bar.appendChild(mkBtn('\uD83D\uDDA8 重新打印','btn boo',function(){procReprint('dd',prtD);}));
       bar.appendChild(mkBtn('解锁修改','btn bs',unlockDDcfg));
     }else{
-      bar.appendChild(mkBtn('\uD83D\uDCBE 保存草稿','btn bgn',function(){saveDDcfg();showToast('染整加工单草稿已保存','success');}));
-      bar.appendChild(mkBtn('预览单据','btn bp',function(){saveDDcfg();prvD();}));
-      bar.appendChild(mkBtn('\uD83D\uDDA8 打印/PDF','btn boo',function(){saveDDcfg();prtD();}));
+      bar.appendChild(mkBtn('\uD83D\uDCBE 保存草稿','btn bgn',function(){if(saveDDcfg())showToast('染整加工单草稿已保存','success');}));
+      bar.appendChild(mkBtn('预览单据','btn bp',function(){if(saveDDcfg())prvD();}));
+      bar.appendChild(mkBtn('\uD83D\uDDA8 打印/PDF','btn boo',function(){if(saveDDcfg())prtD();}));
       bar.appendChild(mkBtn('确认下达给染厂','btn by',issueDDcfg));
     }
   }
@@ -9706,7 +9859,7 @@ function pgDD(){
   ordSel.style.cssText='padding:7px 10px;border:1.5px solid #BFDBFE;border-radius:6px;font-size:12px;background:#fff;width:100%;box-sizing:border-box;outline:none;cursor:pointer;color:#1E40AF;font-weight:500';
   ordW.appendChild(oL);ordW.appendChild(ordSel);g1.appendChild(ordW);
   facSel.style.cssText='padding:7px 10px;border:1.5px solid #BFDBFE;border-radius:6px;font-size:12px;background:#fff;width:100%;box-sizing:border-box;outline:none;cursor:pointer';
-  g1.appendChild(ddF('染厂',facSel,1,'#3B82F6'));
+  g1.appendChild(ddF('染厂 / 印花厂 / 后整理厂 *',facSel,1,'#3B82F6'));
   var ctI=ddI('dd-ct','','自动带入');ctI.style.borderColor='#BFDBFE';
   g1.appendChild(ddF('染厂联系人',ctI,1,'#3B82F6'));
   // Row2: 布类大块[3] + 交期[1]
@@ -9718,7 +9871,7 @@ function pgDD(){
   var cnoT=document.createElement('span');cnoT.id='dd-cno-tag';cnoT.style.cssText='font-size:10px;color:#A78BFA;margin-left:10px;white-space:nowrap;font-family:monospace';
   fabD.appendChild(fabT);fabD.appendChild(cnoT);fabB.appendChild(fbL);fabB.appendChild(fabD);g1.appendChild(fabB);
   var duI=ddI('dd-du','','','date');duI.style.borderColor='#BFDBFE';
-  g1.appendChild(ddF('染厂交期',duI,1,'#3B82F6'));
+  g1.appendChild(ddF('加工交期 *',duI,1,'#3B82F6'));
   cb.appendChild(ddSec('📋  订单信息','#EFF6FF','#BFDBFE','#1D4ED8',g1));
 
   // ══ 紫色区：规格（自动填入）══
@@ -9740,7 +9893,12 @@ function pgDD(){
       ue=document.createElement('button');ue.type='button';ue.id='dd-wu';ue.dataset.u='cm';ue.textContent='cm';
       ue.style.cssText='border:none;background:#EDE9FE;padding:1px 5px;border-radius:3px;font-size:9px;color:#7C3AED;cursor:pointer;font-family:inherit;margin-left:1px';
       ue.title='点击切换 cm / 寸';
-      ue.onclick=function(e){e.stopPropagation();var u=this.dataset.u==='cm'?'\"':'cm';this.dataset.u=u;this.textContent=u;};
+      ue.onclick=function(e){
+        e.stopPropagation();
+        var u=this.dataset.u==='cm'?'"':'cm';
+        this.dataset.u=u;this.textContent=u;
+        this.dispatchEvent(new Event('change',{bubbles:true}));
+      };
     } else {ue=document.createElement('span');ue.style.cssText='font-size:9px;color:#9775CC';ue.textContent=sp.unit;}
     var tip=document.createElement('div');tip.style.cssText='position:absolute;bottom:calc(100% + 5px);left:50%;transform:translateX(-50%);background:#5B21B6;color:#fff;font-size:9px;padding:2px 8px;border-radius:4px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s;z-index:20';tip.textContent=sp.label;
     var ei=document.createElement('input');ei.type='text';ei.id=sp.id;ei.value='';
@@ -9748,15 +9906,11 @@ function pgDD(){
     noScroll3(ei);
     ei.onblur=function(){ns.textContent=this.value||'—';this.style.display='none';tag.style.display='flex';};
     ei.onkeydown=function(e){if(e.key==='Enter'||e.key==='Escape')this.blur();};
-    tag.onclick=function(){this.style.display='none';ei.style.display='block';ei.focus();ei.select();};
+    tag.onclick=function(){if(ei.disabled)return;this.style.display='none';ei.style.display='block';ei.focus();ei.select();};
     tag.onmouseover=function(){tip.style.opacity='1';this.style.background='#EDE9FE';};
     tag.onmouseout=function(){tip.style.opacity='0';this.style.background='#fff';};
     tag.appendChild(ns);tag.appendChild(ue);
     wrap.appendChild(tag);wrap.appendChild(tip);wrap.appendChild(ei);
-    // 单位切换按钮：独立于tag之外，不会触发数字编辑
-    if(sp.isBtn){
-
-    }
     specRow.appendChild(wrap);
   });
   var sep=document.createElement('span');sep.style.cssText='color:#DDD6FE;font-size:16px;margin:0 4px;align-self:center';sep.textContent='|';specRow.appendChild(sep);
@@ -9790,6 +9944,7 @@ function pgDD(){
       var l=cb2.closest('label');if(l){l.style.borderColor='var(--bd)';l.style.background='#fff';}
     });
     updateProcPreview();
+    pjInp.dispatchEvent(new Event('change',{bubbles:true}));
   };
   procHdr.appendChild(phint);procHdr.appendChild(pclr);g3.appendChild(procHdr);
   var procWrap=document.createElement('div');procWrap.id='dd-proc-checks';g3.appendChild(procWrap);
@@ -9805,29 +9960,47 @@ function pgDD(){
   var g4=document.createElement('div');g4.style.cssText='display:flex;flex-direction:column;gap:8px';
   var pkgWrap=document.createElement('div');pkgWrap.id='dd-pkg-checks';pkgWrap.style.cssText='display:flex;flex-wrap:wrap;gap:6px';
   var PKG_LIST=['入双胶袋','落车卷布','A4','1码','2码','1.5KG纸筒','成品剪办批色'];
-  PKG_LIST.forEach(function(item){
-    var lbl=document.createElement('label');lbl.style.cssText='display:flex;align-items:center;gap:4px;cursor:pointer;background:#fff;border:1.5px solid #FEF08A;border-radius:6px;padding:5px 12px;font-size:11px;font-weight:500;transition:.12s';
-    var ck=document.createElement('input');ck.type='checkbox';ck.className='dd-pkg-cb';ck.value=item;ck.style.display='none';
-    ck.onchange=function(){lbl.style.background=this.checked?'#EAB308':'#fff';lbl.style.color=this.checked?'#fff':'var(--t1)';lbl.style.borderColor=this.checked?'#EAB308':'#FEF08A';};
-    lbl.appendChild(ck);lbl.appendChild(document.createTextNode(item));
-    lbl.onclick=function(){ck.checked=!ck.checked;ck.onchange();};
-    pkgWrap.appendChild(lbl);
-  });
+  var pkgHint=document.createElement('small');
+  pkgHint.style.cssText='font-size:11px;color:#92400E';
+  pkgHint.textContent='未选择包装时，打印默认要求为入双胶袋、落车卷布、1.5KG纸筒、成品剪办批色。';
+  function renderPackaging(selected){
+    pkgWrap.replaceChildren();
+    var choices=Array.from(new Set(PKG_LIST.concat(selected)));
+    choices.forEach(function(item){
+      var lbl=document.createElement('label');
+      lbl.style.cssText='display:flex;align-items:center;gap:4px;cursor:pointer;border:1.5px solid #FEF08A;border-radius:6px;padding:5px 12px;font-size:11px;font-weight:500;transition:.12s';
+      var ck=document.createElement('input');
+      ck.type='checkbox';ck.className='dd-pkg-cb';ck.value=item;ck.style.display='none';
+      ck.checked=selected.indexOf(item)>=0;
+      function paint(){
+        lbl.style.background=ck.checked?'#EAB308':'#fff';
+        lbl.style.color=ck.checked?'#fff':'var(--t1)';
+        lbl.style.borderColor=ck.checked?'#EAB308':'#FEF08A';
+      }
+      // 让原生 label 控制勾选。禁用后点标签也不能修改。
+      ck.onchange=function(){paint();pkgHint.hidden=!!pkgWrap.querySelector('input:checked');};
+      paint();
+      lbl.appendChild(ck);lbl.appendChild(document.createTextNode(item));
+      pkgWrap.appendChild(lbl);
+    });
+    pkgHint.hidden=!!selected.length;
+    pkgInp.value='';
+  }
   // Custom pkg input
   var pkgAddRow=document.createElement('div');pkgAddRow.style.cssText='display:flex;gap:6px;align-items:center;margin-top:4px';
   var pkgInp=document.createElement('input');pkgInp.placeholder='自定义包装要求';pkgInp.style.cssText='flex:1;padding:5px 10px;border:1.5px solid #FEF08A;border-radius:6px;font-size:12px;outline:none;max-width:200px';
   var pkgAdd=document.createElement('button');pkgAdd.type='button';pkgAdd.textContent='+ 添加';pkgAdd.style.cssText='padding:5px 10px;background:#EAB308;color:#fff;border:none;border-radius:6px;font-size:11px;cursor:pointer;font-weight:600;white-space:nowrap';
   pkgAdd.onclick=function(){
     var v=pkgInp.value.trim();if(!v)return;
-    var lbl=document.createElement('label');lbl.style.cssText='display:flex;align-items:center;gap:4px;cursor:pointer;background:#EAB308;border:1.5px solid #EAB308;border-radius:6px;padding:5px 12px;font-size:11px;font-weight:500;color:#fff;transition:.12s';
-    var ck=document.createElement('input');ck.type='checkbox';ck.className='dd-pkg-cb';ck.value=v;ck.checked=true;ck.style.display='none';
-    ck.onchange=function(){lbl.style.background=this.checked?'#EAB308':'#fff';lbl.style.color=this.checked?'#fff':'var(--t1)';lbl.style.borderColor=this.checked?'#EAB308':'#FEF08A';};
-    lbl.appendChild(ck);lbl.appendChild(document.createTextNode(v));
-    lbl.onclick=function(){ck.checked=!ck.checked;ck.onchange();};
-    pkgWrap.appendChild(lbl);pkgInp.value='';
+    var items=Array.from(pkgWrap.querySelectorAll('input:checked'),function(ck){return ck.value;});
+    if(items.indexOf(v)<0)items.push(v);
+    renderPackaging(items);
+    pkgWrap.dispatchEvent(new Event('change',{bubbles:true}));
   };
+  pkgInp.onkeydown=function(e){if(e.key==='Enter'&&!e.isComposing){e.preventDefault();pkgAdd.click();}};
+  renderPackaging([]);
   pkgAddRow.appendChild(pkgInp);pkgAddRow.appendChild(pkgAdd);
-  g4.appendChild(pkgWrap);g4.appendChild(pkgAddRow);
+  g4.appendChild(pkgWrap);g4.appendChild(pkgHint);g4.appendChild(pkgAddRow);
   cb.appendChild(ddSec('📦  包装要求','#FFFBEB','#FEF08A','#CA8A04',g4));
 
   // ══ 橙色区：颜色落缸数据 ══
@@ -9859,11 +10032,9 @@ function pgDD(){
   wbSel.style.cssText='padding:7px 10px;border:1.5px solid #99F6E4;border-radius:6px;font-size:12px;background:#fff;width:100%;box-sizing:border-box;outline:none;cursor:pointer';
   wbSel.onchange=function(){
     var fac=DB.facts.find(function(f){return f.nm===this.value;},this);
-    if(fac){
-      var ra=document.getElementById('dd-ra');if(ra)ra.value=fac.ad||'';
-      var rc=document.getElementById('dd-rct');if(rc)rc.value=fac.contact||fac.ct||'';
-      var rp=document.getElementById('dd-rph');if(rp)rp.value=fac.ph||'';
-    }
+    document.getElementById('dd-ra').value=fac&&(fac.addr||fac.ad)||'';
+    document.getElementById('dd-rct').value=fac&&(fac.contact||fac.ct)||'';
+    document.getElementById('dd-rph').value=fac&&fac.ph||'';
   };
   var lg1=ddG(4);
   lg1.appendChild(ddF('织厂（收胚来源）',wbSel,1,'#0D9488'));
@@ -9891,47 +10062,41 @@ function pgDD(){
   btm.id='dd-actions';
   cb.appendChild(btm);
 
-  // ══ Reconnect ordSel.onchange ══
-  // Set up original DD onchange (buildVatTable + cfg loading)
+  // 在同一次选择事件里重建所有字段，避免前一张单的异步回填覆盖当前编辑。
   ordSel.onchange=function(){
-    buildVatTable();
-    var oid=this.value;if(!oid)return;
-    var ord=DB.orders.find(function(o){return o.id===oid;});
+    var oid=this.value;
     ensureDDTaskKey(oid);
-    var cfg=getActiveDDCfg(oid);cfg=cfg||{};
+    renderDDTaskPanel(oid);
+    var rawCfg=getActiveDDCfg(oid)||{};
+    var ord=procOrder('dd',DB.orders.find(function(o){return o.id===oid;}),rawCfg);
+    var ddCfg=procAlign(rawCfg,ord);
+    var cfg=ddCfg;
+    var prv=document.getElementById('dprv');if(prv)prv.replaceChildren();
+    fabT.textContent=ord&&ord.fab||'请先选择订单';
+    cnoT.textContent=ord&&ord.custNo?'客单：'+ord.custNo:'';
+    [facSel,wbSel].forEach(function(sel){
+      sel.querySelectorAll('option[data-history]').forEach(function(opt){opt.remove();});
+      var value=sel===facSel?cfg.facNm:cfg.wb;
+      if(cfg.status==='issued'&&value&&!Array.from(sel.options).some(function(opt){return opt.value===value;})){
+        var opt=new Option(value+'（历史）',value);opt.dataset.history='1';sel.add(opt);
+      }
+    });
     var fields={'dd-f':cfg.facNm,'dd-ct':cfg.ct,'dd-ph':cfg.ph,'dd-du':cfg.due,
       'dd-wb':cfg.wb,'dd-ra':cfg.ra,'dd-rct':cfg.rct,'dd-rph':cfg.rph,
       'dd-da':cfg.da,'dd-dc':cfg.dc,'dd-dp':cfg.dp,
       'dd-sw':cfg.sw||'5%','dd-sl':cfg.sl||'5%','dd-sn':cfg.sn||'3%',
       'dd-sk':cfg.sk,'dd-sm':cfg.sm||'挂干',
-      'dd-wd':cfg.specWd||(ord?ord.width||'':''),
-      'dd-wt':cfg.specWt||(ord?ord.weight||'':''),
-      'dd-pj':cfg.pj,'dd-rm':cfg.rm,'dd-pj-note':cfg.pjNote
+      'dd-rm':cfg.rm,'dd-pj-note':cfg.pjNote
     };
     Object.keys(fields).forEach(function(id){
-      var el=document.getElementById(id);if(el&&fields[id]!==undefined)el.value=fields[id]||'';
+      var el=document.getElementById(id);if(el)el.value=fields[id]||'';
     });
-    var wuEl=document.getElementById('dd-wu');
-    if(wuEl){var u=cfg.specWu||(ord?ord.widthUnit||'cm':'cm');wuEl.dataset.u=u;wuEl.textContent=u;}
-    buildProcessChecks(cfg.pj||'');
-  };
-  var _origDD=ordSel.onchange;
-  ordSel.onchange=function(){
-    var oid=this.value;
-    ensureDDTaskKey(oid);
-    renderDDTaskPanel(oid);
-    var ord=DB.orders.find(function(o){return o.id===oid;});
-    var fabEl=document.getElementById('dd-fab-text');var cnoEl=document.getElementById('dd-cno-tag');
-    if(fabEl)fabEl.textContent=ord?(ord.fab||'—'):'请先选择订单';
-    if(cnoEl)cnoEl.textContent=ord&&ord.custNo?'客单：'+ord.custNo:'';
-    // Auto spec tags
-    var wdEl=document.getElementById('dd-wd');var wtEl=document.getElementById('dd-wt');var wuEl=document.getElementById('dd-wu');
-    // ── 规格同步检测（方案B）──
-    var ddSaved=getActiveDDCfg(oid)||{};
+    // 已下达单只读原规格，当前销售单变动只向草稿询问同步。
+    var ddSaved=ddCfg;
     var ordWd=ord&&ord.width;var ordWt=ord&&ord.weight;
     var cfgWd=ddSaved.specWd;var cfgWt=ddSaved.specWt;
     var hasDDCfgSpec=!!(cfgWd||cfgWt);
-    var ddSpecChanged=hasDDCfgSpec&&(
+    var ddSpecChanged=ddCfg.status!=='issued'&&hasDDCfgSpec&&(
       (ordWd&&cfgWd&&String(ordWd).trim()!==String(cfgWd).trim())||
       (ordWt&&cfgWt&&String(ordWt).trim()!==String(cfgWt).trim())
     );
@@ -9949,95 +10114,35 @@ function pgDD(){
     } else {
       var useWd=ordWd;var useWt=ordWt;var useWu=ord&&ord.widthUnit;
     }
-    // Save sync decision BEFORE _origDD overwrites DOM
-    var _syncWd=useWd;var _syncWt=useWt;var _syncWu=useWu;
-    if(_origDD)_origDD.call(this);
-    // Re-apply synced values AFTER _origDD (which may overwrite dd-wd/dd-wt with old cfg)
-    setTimeout(function(){
-      var wdEl2=document.getElementById('dd-wd');
-      var wtEl2=document.getElementById('dd-wt');
-      var wuEl2=document.getElementById('dd-wu');
-      if(wdEl2&&_syncWd){wdEl2.value=_syncWd;var pw=wdEl2.parentElement;var sn=pw&&pw.querySelector('.spec-num');if(sn)sn.textContent=_syncWd;}
-      if(wtEl2&&_syncWt){wtEl2.value=_syncWt;var pw2=wtEl2.parentElement;var sn2=pw2&&pw2.querySelector('.spec-num');if(sn2)sn2.textContent=_syncWt;}
-      if(wuEl2&&_syncWu){wuEl2.dataset.u=_syncWu;wuEl2.textContent=_syncWu;}
-    },50);
-    // Load saved DD config
-    var ddCfg=getActiveDDCfg(oid)||{};
-    if(ddCfg.due){var duEl=document.getElementById('dd-du');if(duEl)duEl.value=ddCfg.due;}
-    if(ddCfg.facNm){var fEl=document.getElementById('dd-f');if(fEl)fEl.value=ddCfg.facNm;}
-    if(ddCfg.ct){var ctEl2=document.getElementById('dd-ct');if(ctEl2)ctEl2.value=ddCfg.ct;}
-    // FIX: restore procOrder - check in saved order
-    if(ddCfg.procOrder&&ddCfg.procOrder.length){
-      setTimeout(function(){
-        document.querySelectorAll('#dd-proc-checks input[type=checkbox]').forEach(function(cb2){
-          cb2.checked=false;delete cb2.dataset.seq;
-          var l=cb2.closest('label');if(l){l.style.borderColor='var(--bd)';l.style.background='#fff';}
-        });
-        var seq=0;
-        ddCfg.procOrder.forEach(function(procName){
-          document.querySelectorAll('#dd-proc-checks input[type=checkbox]').forEach(function(cb2){
-            if(cb2.value===procName){
-              cb2.checked=true;cb2.dataset.seq=String(seq++);
-              var l=cb2.closest('label');
-              if(l){l.style.borderColor='var(--p)';l.style.background='var(--pl)';}
-            }
-          });
-        });
-        updateProcPreview();
-      },120);
+    function setSpec(id,value){
+      var input=document.getElementById(id);
+      input.value=value||'';
+      input.parentElement.querySelector('.spec-num').textContent=input.value||'—';
     }
-    // FIX: restore vatRm (颜色备注)
-    if(ddCfg.vatRm&&ddCfg.vatRm.length){
-      setTimeout(function(){
-        ddCfg.vatRm.forEach(function(rm,i){
-          var el=document.getElementById('dvr-'+i);if(el&&rm)el.value=rm;
-        });
-      },200);
-    }
-    // 染整单临时色号只影响本单打印，不回写销售订单
-    if(ddCfg.vatCode&&ddCfg.vatCode.length){
-      setTimeout(function(){
-        ddCfg.vatCode.forEach(function(code,i){
-          var el=document.getElementById('dvc-'+i);if(el&&code)el.value=code;
-        });
-      },200);
-    }
-    // FIX: restore vatQ1 (落缸数)
-    if(ddCfg.vatQ1&&ddCfg.vatQ1.length){
-      setTimeout(function(){
-        ddCfg.vatQ1.forEach(function(q,i){
-          var el=document.getElementById('dvq1-'+i);if(el&&q)el.value=q;
-        });
-      },200);
-    }
-    // Restore pkg
-    if(ddCfg.pkg&&ddCfg.pkg.length){
-      setTimeout(function(){
-        document.querySelectorAll('.dd-pkg-cb').forEach(function(ck){
-          var isIn=ddCfg.pkg.indexOf(ck.value)>=0;
-          ck.checked=isIn;
-          var lbl=ck.closest('label');
-          if(lbl){lbl.style.background=isIn?'#EAB308':'#fff';lbl.style.color=isIn?'#fff':'var(--t1)';lbl.style.borderColor=isIn?'#EAB308':'#FEF08A';}
-        });
-      },50);
-    }
+    setSpec('dd-wd',useWd);setSpec('dd-wt',useWt);
+    var wuEl=document.getElementById('dd-wu');
+    wuEl.dataset.u=useWu||'cm';wuEl.textContent=wuEl.dataset.u;
+    buildProcessChecks(ddCfg.procOrder&&ddCfg.procOrder.length?ddCfg.procOrder:ddCfg.pj||'');
+    renderPackaging(ddCfg.pkg||[]);
+    buildVatTable(ord,ddCfg);
     renderDDActions(ddCfg);
-    setTimeout(function(){setDDReadOnly(ddCfg&&ddCfg.status==='issued');},260);
+    setDDReadOnly(ddCfg&&ddCfg.status==='issued');
+    procLoaded('dd',rawCfg.ordId?rawCfg:null);
   };
-  if(ordSel.value)ordSel.onchange();
-
-card.appendChild(cb);pg.appendChild(card);
-
-  buildProcessChecks('');
+  card.appendChild(cb);pg.appendChild(card);
   var prv=document.createElement('div');prv.id='dprv';pg.appendChild(prv);
+  if(ordSel.value)ordSel.onchange();
+  else{
+    buildProcessChecks('');
+    card.querySelectorAll('input,select,textarea,button').forEach(function(el){
+      if(el.id!=='dd-o-i')el.disabled=true;
+    });
+  }
 }
-function buildVatTable(){
-  var oid=(document.getElementById('dd-o')||{value:''}).value;
-  var ord=DB.orders.find(function(o){return o.id===oid;});
+function buildVatTable(ord,savedCfg){
   var wrap=document.getElementById('dd-vats');if(!wrap)return;wrap.innerHTML='';
   if(!ord||!ord.colors||!ord.colors.length)return;
-  // Load saved vat remarks
-  var savedCfg=getActiveDDCfg(oid)||{};
+  // 按当前订单的颜色顺序读取已对齐的数据。
   var savedVatRm=savedCfg.vatRm||[];
   var savedVatCode=savedCfg.vatCode||[];
   var savedVatQ1=savedCfg.vatQ1||[];
@@ -10062,8 +10167,9 @@ function buildVatTable(){
     var td1=document.createElement('td');td1.style.cssText=cellStyle;var i1=mkInput('dvc-'+i,savedVatCode[i]||c.code);i1.style.cssText=iStyle;td1.appendChild(i1);tr.appendChild(td1);
     // A方案落缸数：①已下达→冻结显示存的数 ②手动改过→认你的值 ③否则跟随销售订单最新量(finQty→vatQty→prodQty→qty)
     var liveQ=String(c.finQty||c.vatQty||c.prodQty||c.qty||'');
+    if(!c.finQty&&!c.vatQty&&!c.prodQty&&c.unit==='米')liveQ='';
     var isManual=!!savedVatQ1Manual[i];
-    var dispQ=(ddIssued||isManual)?(savedVatQ1[i]!=null&&savedVatQ1[i]!==''?savedVatQ1[i]:liveQ):liveQ;
+    var dispQ=(ddIssued||isManual)?(savedVatQ1[i]!=null?savedVatQ1[i]:''):liveQ;
     var td2=document.createElement('td');td2.style.cssText=cellStyle;
     var i2=mkInput('dvq1-'+i,dispQ,'kg','number');i2.style.cssText=iStyle+'text-align:center;';i2.dataset.manual=isManual?'1':'0';i2.dataset.live=liveQ;
     var qHint=document.createElement('div');qHint.className='dvq1-hint';qHint.style.cssText='font-size:9px;line-height:1.3;margin-top:1px;text-align:center';
@@ -10075,7 +10181,7 @@ function buildVatTable(){
       else{qHint.innerHTML='<span style="color:#64748B">手动</span>';}
     }
     i2.oninput=function(){this.dataset.manual='1';paintQHint();}; // 改过即记为手动(A方案零负担)
-    qHint.addEventListener('click',function(e){if(e.target&&e.target.classList&&e.target.classList.contains('dvq1-adopt')){i2.value=i2.dataset.live||'';i2.dataset.manual='0';paintQHint();}});
+    qHint.addEventListener('click',function(e){if(e.target&&e.target.classList&&e.target.classList.contains('dvq1-adopt')){i2.value=i2.dataset.live||'';i2.dataset.manual='0';paintQHint();i2.dispatchEvent(new Event('change',{bubbles:true}));}});
     paintQHint();
     td2.appendChild(i2);td2.appendChild(qHint);tr.appendChild(td2);
     var td5=document.createElement('td');td5.style.cssText=cellStyle+'background:var(--b2)';
@@ -10094,22 +10200,21 @@ function setDDord(id){
 }
 function getDDdata(){
   var oid=(document.getElementById('dd-o')||{value:''}).value;
-  var ord=DB.orders.find(function(o){return o.id===oid;});if(!ord)return null;
-  var savedCfg=getActiveDDCfg(oid)||{};
+  var rawCfg=getActiveDDCfg(oid)||{};
+  var ord=procOrder('dd',DB.orders.find(function(o){return o.id===oid;}),rawCfg);
+  if(!ord)return null;
+  var savedCfg=procAlign(rawCfg,ord);
   var savedVatCode=savedCfg.vatCode||[];
-  // 过滤勾选的颜色
-  var allOrdColors=ord.colors||[];
-  var checkedClrs=[];
-  document.querySelectorAll('.dd-clr-chk:checked').forEach(function(cb){checkedClrs.push(cb.value);});
-  var printOrdColors=checkedClrs.length?allOrdColors.filter(function(c){return checkedClrs.indexOf(c.nm)>=0;}):allOrdColors;
-  var allOrdColorsForIdx=ord.colors||[];
-  var vatColors=printOrdColors.map(function(c){
-    var origIdx=allOrdColorsForIdx.findIndex(function(x){return x.nm===c.nm;});
-    var i=origIdx>=0?origIdx:0;
-    var liveCode=c.code||'';
+  // 只读取实际勾选的行。空选不可回退到全部颜色；当前行号直接来自表单。
+  var vatColors=[];
+  document.querySelectorAll('.dd-clr-chk').forEach(function(cb,i){
+    if(!cb.checked)return;
+    var c=(ord.colors||[])[i];
+    var liveCode=c&&c.nm===cb.value?c.code||'':'';
     var domCode=(document.getElementById('dvc-'+i)||{value:''}).value;
     var savedCode=savedVatCode[i]||'';
-    return{nm:c.nm,code:(domCode||savedCode||liveCode),q1:((document.getElementById('dvq1-'+i)||{value:''}).value||c.vatQty||c.prodQty||''),q2:(document.getElementById('dvq2-'+i)||{value:''}).value||'',q3:(document.getElementById('dvq3-'+i)||{value:''}).value||'',rm:(document.getElementById('dvr-'+i)||{value:''}).value||''};
+    vatColors.push({nm:cb.value,code:(domCode||savedCode||liveCode),q1:document.getElementById('dvq1-'+i).value,
+      q2:'',q3:'',rm:document.getElementById('dvr-'+i).value});
   });
   var _ddWd=(document.getElementById('dd-wd')||{value:''}).value||ord&&ord.width||'';
   var _ddWt=(document.getElementById('dd-wt')||{value:''}).value||ord&&ord.weight||'';
@@ -10144,7 +10249,7 @@ function buildDH(d){
     return '<tr>'+
       '<td style="padding:9px 12px;font-size:12px">'+esc(c.nm)+'</td>'+
       '<td style="padding:9px 12px;font-size:12px;color:#555">'+esc(c.code||'')+'</td>'+
-      '<td style="text-align:center;font-weight:700;font-size:13px;padding:9px 12px">'+(c.q1||'')+'</td>'+
+      '<td style="text-align:center;font-weight:700;font-size:13px;padding:9px 12px">'+esc(c.q1||'')+'</td>'+
       '<td style="padding:9px 12px;font-size:11px">'+(c.rm?'<span style="color:#c0392b;font-weight:700">⚠ '+esc(c.rm)+'</span>':'')+'</td>'+
     '</tr>';
   }).join('');
@@ -10152,7 +10257,7 @@ function buildDH(d){
   for(var i=0;i<Math.max(0,4-d.vatColors.length);i++)
     empRows+='<tr class="erow"><td style="height:36px">&nbsp;</td><td></td><td></td><td></td></tr>';
   var pkgArr=d.pkg||[];
-  var pkgBase=pkgArr.length?'1>. 包装要求：'+pkgArr.join('；')+'；贴纸和胶袋外要注明布类、缸号、颜色、KG数、款号、疋号等信息。':'1>. 包装要求：入双胶袋；落车卷布；1.5KG纸筒；成品剪办批色；贴纸和胶袋外要注明布类、缸号、颜色、KG数、款号、疋号等信息。';
+  var pkgBase=pkgArr.length?'1>. 包装要求：'+esc(pkgArr.join('；'))+'；贴纸和胶袋外要注明布类、缸号、颜色、KG数、款号、疋号等信息。':'1>. 包装要求：入双胶袋；落车卷布；1.5KG纸筒；成品剪办批色；贴纸和胶袋外要注明布类、缸号、颜色、KG数、款号、疋号等信息。';
   var fixedRmk=[
     '2>. 无异味，甲醛含量≤75mg/kg，环保染料，PH值4.0~7.5之间，手感要好。',
     '3>. 耐洗/干擦/湿擦/耐晒/光汗复合牢度4级或以上。',
@@ -10160,10 +10265,9 @@ function buildDH(d){
     '5>. 定型后下车仔冷却全验布（检验标准：美标4分制，25分合格）并提供验布记录。',
     '6>. 货期按要求完成，逾期一天扣款1%，逾期超五天有权取消订单，损失由加工厂负责。'
   ];
-  var rmkBase=[pkgBase].concat(fixedRmk).join('\n')+(d.rm?'\n补充：'+d.rm:'');
-  var rmkFull=rmkBase;// 普通文字部分
+  var rmkFull=[pkgBase].concat(fixedRmk).join('\n')+(d.rm?'\n补充：'+esc(d.rm):'');
 
-  return '<div>'+docHeader('染 &nbsp; 整 &nbsp; 加 &nbsp; 工 &nbsp; 单')+
+  return '<div>'+docHeader('染 &nbsp; 整 &nbsp; 加 &nbsp; 工 &nbsp; 单',d.company)+
 
   // ── 顶部3列对称：订单/客户订单/开单日期 ──
   '<table style="width:100%;border-collapse:collapse;margin:6px 0 0">'+
@@ -10198,14 +10302,14 @@ function buildDH(d){
   '<div style="display:grid;grid-template-columns:1fr 1.8fr 1fr;gap:0;border:1px solid #d0d0d0;border-radius:3px;margin:6px 0;overflow:hidden">'+
     '<div style="background:#F5F3FF;padding:8px 12px;border-right:1px solid #DDD6FE">'+
       '<div style="font-size:7pt;color:#6D28D9;font-weight:700;letter-spacing:1px;margin-bottom:4px">针数 / 寸数</div>'+
-      '<div style="font-size:14pt;font-weight:800;color:#111">'+gs+'</div>'+
+      '<div style="font-size:14pt;font-weight:800;color:#111">'+esc(gs)+'</div>'+
     '</div>'+
     '<div style="background:#F5F3FF;padding:8px 12px;border-right:1px solid #DDD6FE">'+
       '<div style="font-size:7pt;color:#6D28D9;font-weight:700;letter-spacing:1px;margin-bottom:4px">成品规格</div>'+
-      '<div style="font-size:14pt;font-weight:800;color:#111">'+sp+'</div>'+
+      '<div style="font-size:14pt;font-weight:800;color:#111">'+esc(sp)+'</div>'+
     '</div>'+
     '<div style="background:#F5F3FF;padding:8px 12px">'+
-      '<div style="font-size:7pt;color:#6D28D9;font-weight:700;letter-spacing:1px;margin-bottom:4px">缩水（挂干）</div>'+
+      '<div style="font-size:7pt;color:#6D28D9;font-weight:700;letter-spacing:1px;margin-bottom:4px">缩水（'+esc(d.sm||'挂干')+'）'+(d.sk?'　斜度 '+esc(d.sk):'')+'</div>'+
       '<div style="font-size:10pt;font-weight:700;color:#111">W:'+esc(d.sw||'5%')+' L:'+esc(d.sl||'5%')+' N:'+esc(d.sn||'3%')+'</div>'+
     '</div>'+
   '</div>'+
@@ -10265,7 +10369,7 @@ function buildDH(d){
   // ── 签名栏加高 ──
   '<div class="sgn" style="grid-template-columns:1fr 1fr 2fr;min-height:60px">'+
     '<div class="sgc" style="padding:28px 14px 8px">主管：</div>'+
-    '<div class="sgc" style="padding:28px 14px 8px">制单：'+esc(currentPreparer())+'</div>'+
+    '<div class="sgc" style="padding:28px 14px 8px">制单：'+esc(d.preparer||currentPreparer())+'</div>'+
     '<div class="sgc" style="padding:28px 14px 8px">染厂跟单：</div>'+
   '</div>'+
   '</div>';
@@ -10317,16 +10421,13 @@ function addProcMemory(proc){
   var l=getProcList();
   if(l.indexOf(proc)<0){l.push(proc);DB.save('procs',l);}
 }
+function selectedDDSteps(){
+  return Array.from(document.querySelectorAll('#dd-proc-checks input[type=checkbox]:checked'))
+    .sort(function(a,b){return Number(a.dataset.seq)-Number(b.dataset.seq);})
+    .map(function(cb){return cb.value;});
+}
 function updateProcPreview(){
-  // Sort checked boxes by seq, update pj field and preview
-  var wrap=document.getElementById('dd-proc-checks');
-  if(!wrap)return;
-  var checked=[];
-  wrap.querySelectorAll('input[type=checkbox]:checked').forEach(function(cb){
-    checked.push({v:cb.value,seq:parseInt(cb.dataset.seq||'99')});
-  });
-  checked.sort(function(a,b){return a.seq-b.seq;});
-  var result=checked.map(function(x){return x.v;});
+  var result=selectedDDSteps();
   var pjEl=document.getElementById('dd-pj');
   if(pjEl)pjEl.value=result.join('-');
   var prvEl=document.getElementById('dd-proc-preview');
@@ -10340,15 +10441,15 @@ function buildProcessChecks(currentVal){
   var procs=getProcList();
   var defaultProcs=['坯布预定','车边','半漂','食毛','染色','过软','干布','定型','预缩',
     '重软','抓毛','磨毛','剪毛','吸毛','印花','双胶带','1.5KG纸筒','白胶浆','拉封','固色','撞白'];
-  var selected=currentVal?currentVal.split('-').map(function(s){return s.trim();}).filter(Boolean):[];
+  var selected=Array.isArray(currentVal)?currentVal:(currentVal||'').split('-').map(function(s){return s.trim();}).filter(Boolean);
 
   // 自定义工序和默认工序合并，统一显示
   var customProcs=procs.filter(function(p){return defaultProcs.indexOf(p)<0;});
   var allProcs=defaultProcs.filter(function(p){return procs.indexOf(p)>=0;});
-  customProcs.forEach(function(p){if(allProcs.indexOf(p)<0)allProcs.push(p);});
+  customProcs.concat(selected).forEach(function(p){if(allProcs.indexOf(p)<0)allProcs.push(p);});
 
-  // 全局点击计数器
-  var _globalSeq=0;
+  // 还原顺序后再追加，新勾选的工序排在末尾。
+  var _globalSeq=selected.length;
 
   function makeChk(p){
     var isCustom=defaultProcs.indexOf(p)<0;
@@ -10357,6 +10458,7 @@ function buildProcessChecks(currentVal){
     lbl.style.cssText='display:flex;align-items:center;gap:4px;cursor:pointer;background:'+(isSelected?'var(--pl)':'#fff')+';border:1.5px '+(isCustom?'dashed':'solid')+' '+(isSelected?'var(--p)':'var(--bd)')+';border-radius:4px;padding:5px 9px;font-size:12px;user-select:none;transition:all .15s';
     var cb=document.createElement('input');cb.type='checkbox';cb.value=p;cb.style.cssText='cursor:pointer';
     cb.checked=isSelected;
+    if(isSelected)cb.dataset.seq=String(selected.indexOf(p));
     cb.onchange=function(){
       lbl.style.borderColor=this.checked?'var(--p)':'var(--bd)';
       lbl.style.background=this.checked?'var(--pl)':'#fff';
@@ -10388,37 +10490,35 @@ function buildProcessChecks(currentVal){
   var addBtn=document.createElement('button');
   addBtn.type='button';addBtn.textContent='+ 添加工序';
   addBtn.style.cssText='padding:6px 12px;background:var(--p);color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:12px;font-weight:600;white-space:nowrap';
-  addInp.onkeydown=function(e){
-    if(e.key==='Enter'){
-      e.preventDefault();
-      var v=this.value.trim();if(!v)return;
-      addProcMemory(v);
-      var pjEl=document.getElementById('dd-pj');
-      buildProcessChecks(pjEl?pjEl.value:'');
-    }
-  };
-  addBtn.addEventListener('click',function(e){
-    e.preventDefault();e.stopPropagation();
-    var inp=document.getElementById('proc-add-inp');
-    if(!inp)return;
-    var v=inp.value.trim();if(!v)return;
+  function addStep(){
+    var v=addInp.value.trim();if(!v)return;
     addProcMemory(v);
-    var pjEl=document.getElementById('dd-pj');
-    buildProcessChecks(pjEl?pjEl.value:'');
-  });
+    buildProcessChecks(selectedDDSteps());
+  }
+  addInp.onkeydown=function(e){
+    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();addStep();}
+  };
+  addBtn.onclick=addStep;
   addRow.appendChild(addInp);
   addRow.appendChild(addBtn);
   wrap.appendChild(addRow);
+  updateProcPreview();
 }
 
-function saveDDcfg(){
+function saveDDcfg(issueData){
   var oid=(document.getElementById('dd-o')||{value:''}).value;
   if(!oid){showToast('请先选择订单','error');return;}
   var taskKey=ensureDDTaskKey(oid);
   try{
-  var l=DB.ddocs||[];
-  var existing = null, idx = -1;
-  l.forEach(function(x,i){if(x.ordId===taskKey){existing=x;idx=i;}});
+  var l=(DB.ddocs||[]).slice();
+  var idx=l.findIndex(function(x){return x.ordId===taskKey;});
+  var existing=idx<0?null:l[idx];
+  if(!procCanSave('dd',existing))return false;
+  // 按本单实际行数保存；不能截断第 21 色，也不能丢失手动清空的重量。
+  var colorRows=Array.from(document.querySelectorAll('#dd-vats .dd-clr-chk'));
+  function vatValues(prefix){
+    return colorRows.map(function(cb,i){return document.getElementById(prefix+i).value;});
+  }
   var cfg={
     ordId:taskKey,
     facNm:(document.getElementById('dd-f')||{value:''}).value,
@@ -10446,43 +10546,40 @@ function saveDDcfg(){
     issuedAt:existing&&existing.issuedAt||'',
     unlockReason:existing&&existing.unlockReason||'',
     pkg:(function(){var a=[];document.querySelectorAll('#dd-pkg-checks .dd-pkg-cb:checked').forEach(function(c){a.push(c.value);});return a;})(),
-    procOrder:(function(){
-      var a=[];
-      document.querySelectorAll('#dd-proc-checks input[type=checkbox]').forEach(function(cb){
-        if(cb.checked)a.push({v:cb.value,seq:parseInt(cb.dataset.seq||'99')});
-      });
-      a.sort(function(x,y){return x.seq-y.seq;});
-      return a.map(function(x){return x.v;});
-    })(),
-    vatCode:(function(){var a=[];for(var vi=0;vi<20;vi++){var el=document.getElementById('dvc-'+vi);a.push(el?el.value:'');}while(a.length&&!a[a.length-1])a.pop();return a;})(),
-    vatRm:(function(){var a=[];for(var vi=0;vi<20;vi++){var el=document.getElementById('dvr-'+vi);a.push(el?el.value:'');}while(a.length&&!a[a.length-1])a.pop();return a;})(),
-    vatQ1:(function(){var a=[];for(var vi=0;vi<20;vi++){var el=document.getElementById('dvq1-'+vi);a.push(el?el.value:'');}while(a.length&&!a[a.length-1])a.pop();return a;})(),
-    vatQ1Manual:(function(){var a=[];for(var vi=0;vi<20;vi++){var el=document.getElementById('dvq1-'+vi);a.push(el?(el.dataset.manual==='1'):false);}while(a.length&&!a[a.length-1])a.pop();return a;})(),
+    procOrder:selectedDDSteps(),
+    vatCode:vatValues('dvc-'),
+    vatRm:vatValues('dvr-'),
+    vatQ1:vatValues('dvq1-'),
+    vatQ1Manual:colorRows.map(function(cb,i){return document.getElementById('dvq1-'+i).dataset.manual==='1';}),
     selectedVatColors:(function(){var a=[];document.querySelectorAll('.dd-clr-chk').forEach(function(cb){if(cb.checked)a.push(cb.value);});return a;})(),
     pjNote:(document.getElementById('dd-pj-note')||{value:''}).value
   };
-  if(existing && existing.id) cfg.id = existing.id;
+  if(existing&&existing.id)cfg.id=existing.id;
+  if(existing&&existing.revisions)cfg.revisions=existing.revisions;
+  procDraft('dd',cfg,existing);
+  // 一次写入最终状态，避免云端的草稿写入晚于下达写入。
+  if(issueData){
+    cfg.status='issued';
+    cfg.issuedAt=new Date().toISOString();
+    procFreeze('dd',cfg,issueData);
+  }
   if(idx>=0)l[idx]=cfg;else l.push(cfg);
   DB.ddocs=l;
-  if((document.getElementById('dd-task-panel')||{}).innerHTML!==undefined&&window._renderDDTaskPanel){
-    var oid2=(document.getElementById('dd-o')||{value:''}).value;
-    if(oid2)window._renderDDTaskPanel(oid2);
-  }
-  }catch(e){showToast('保存失败: '+e.message,'error');console.error(e);}
+  if(window._renderDDTaskPanel)window._renderDDTaskPanel(oid);
+  procLoaded('dd',cfg);
+  return cfg;
+  }catch(e){showToast('保存失败: '+e.message,'error');console.error(e);return false;}
 }
 function issueDDcfg(){
   var oid=(document.getElementById('dd-o')||{value:''}).value;
   if(!oid)return alert('请先选择订单');
+  var data=getDDdata();
+  if(!procValidate('dd',data))return;
   if(!confirm('确认下达给染厂？\n\n下达后本张染整加工单会锁定：订单、染厂、工序、规格、颜色落缸数、交期、包装要求和注意事项。\n如需修改，必须先解锁并填写原因。'))return;
-  saveDDcfg();
-  var key=ensureDDTaskKey(oid), l=DB.ddocs||[];
-  var cfg=l.find(function(x){return x.ordId===key;});
+  var cfg=saveDDcfg(data);
   if(!cfg)return;
-  cfg.status='issued';
-  cfg.issuedAt=new Date().toISOString();
-  DB.ddocs=l;
+  var key=cfg.ordId;
   try{if(typeof logAction==='function'){var _bo=(DB.orders||[]).find(function(o){return o.id===ddBaseOrdId(key);});logAction('下达','染整加工单',(_bo&&_bo.no)||key,(cfg.facNm||'')+' '+((cfg.procOrder||[]).join('/')||''));}}catch(e){}
-  if(window._renderDDTaskPanel)window._renderDDTaskPanel(oid);
   var s=document.getElementById('dd-o');if(s&&s.onchange)s.onchange();
   showToast('染整加工单已下达并锁定','success');
 }
@@ -10491,15 +10588,17 @@ function unlockDDcfg(){
   if(!oid)return;
   var reason=prompt('请输入解锁修改原因：');
   if(!reason||!reason.trim())return;
-  var key=ensureDDTaskKey(oid), l=DB.ddocs||[];
-  var cfg=l.find(function(x){return x.ordId===key;});
-  if(!cfg)return;
+  var key=ensureDDTaskKey(oid),l=(DB.ddocs||[]).slice();
+  var idx=l.findIndex(function(x){return x.ordId===key;});
+  if(idx<0||!procCanSave('dd',l[idx],true))return;
+  var cfg=JSON.parse(JSON.stringify(l[idx]));
   _archiveIssuedRevision(cfg,reason); // 解锁前先把已下达版存档(版本留痕)
+  if(cfg.procState)delete cfg.procState.issued;
   cfg.status='draft';
   cfg.unlockReason=reason.trim();
+  l[idx]=cfg;
   DB.ddocs=l;
   try{if(typeof logAction==='function'){var _bo=(DB.orders||[]).find(function(o){return o.id===ddBaseOrdId(key);});logAction('解锁修改','染整加工单',(_bo&&_bo.no)||key,reason.trim());}}catch(e){}
-  if(window._renderDDTaskPanel)window._renderDDTaskPanel(oid);
   var s=document.getElementById('dd-o');if(s&&s.onchange)s.onchange();
   showToast('已解锁，可修改本张染整加工单','warning');
 }
@@ -11660,9 +11759,9 @@ function pgProcDocs(){
 
   function buildRows(){
     var rows=[];
-    (DB.wdocs||[]).forEach(function(w){if(!w)return;var o=ordOfKey(w.ordId);
+    (DB.wdocs||[]).forEach(function(w){if(!w)return;var o=procOrder('wd',ordOfKey(w.ordId),w);
       rows.push({kind:'w',kindLbl:'织厂单',doc:w,ord:o,fac:w.facNm||'',spec:_pdSpecW(w),proc:(w.yq?'用纱:'+w.yq:'织造'),due:w.due||'',st:w.status||'draft',at:w.issuedAt||'',rev:(w.revisions||[]).length});});
-    (DB.ddocs||[]).forEach(function(d){if(!d)return;var o=ordOfKey(d.ordId);
+    (DB.ddocs||[]).forEach(function(d){if(!d)return;var o=procOrder('dd',ordOfKey(d.ordId),d);
       rows.push({kind:'d',kindLbl:'染整单',doc:d,ord:o,fac:d.facNm||'',spec:_pdSpecD(d),proc:(d.procOrder||[]).join('→')||'—',due:d.due||'',st:d.status||'draft',at:d.issuedAt||'',rev:(d.revisions||[]).length});});
     rows.sort(function(a,b){var x=(b.at||'').localeCompare(a.at||'');if(x)return x;return ((b.ord.no||'')+'').localeCompare((a.ord.no||'')+'');});
     return rows;
@@ -11742,15 +11841,22 @@ function openProcDocView(r){
   function pair(lbl,val){if(val==null||val===''||(Array.isArray(val)&&!val.length))return '';return '<div style="display:flex;gap:6px;padding:3px 0;border-bottom:1px dashed #EEF2F7"><span style="flex:0 0 96px;color:#94A3B8;font-size:11px">'+esc(lbl)+'</span><span style="flex:1;font-size:12px;color:#1F2937;word-break:break-all">'+esc(String(val))+'</span></div>';}
   function renderFields(d){
     var h='';
+    var issued=d.procState&&d.procState.issued;
+    var extra=d.procState&&d.procState.exception;
+    if(extra)h+=pair('超量原因',extra.reason)+pair('下达时核对',(extra.details||[]).join('；'));
+    if(issued&&issued.ord)h+=pair('下达布类',issued.ord.fab)+pair('客户单号',issued.ord.custNo);
+    else if(d.status==='issued')h+=pair('旧版记录','未保存完整下达内容，请对照原始单据核实。');
     if(isW){
       h+=pair('织厂',d.facNm)+pair('联系人',d.ct)+pair('交期',d.due);
       h+=pair('针寸',(d.gaugeN?d.gaugeN+'G':'')+(d.gaugeS?' × '+d.gaugeS+'″':''));
       h+=pair('门幅/克重',(d.specWd?d.specWd+(d.specWu||'cm'):'')+(d.specWt?' × '+d.specWt+'g/㎡':''));
-      h+=pair('缩水',d.shrink)+pair('用纱',d.yq)+pair('落布',d.ls);
+      h+=pair('缩水',d.shrink)+pair('用纱',d.yq)+pair('织损%',d.ls);
       h+=pair('加工价',(d.pr?d.pr+' ':'')+(d.taxType||''));
-      var ck=Object.keys(d.colorKgMap||{}).map(function(k){return k+':'+d.colorKgMap[k]+'KG';}).join('、');
-      h+=pair('颜色KG',ck||((d.selectedColors||[]).join('、')));
-      h+=pair('交胚地址',d.raSelNm||d.ra)+pair('收货人',(d.raNm||'')+(d.raCt?' '+d.raCt:'')+(d.raPh?' '+d.raPh:''));
+      var kg=d.colorKgMap||{};
+      var chosen=Array.isArray(d.selectedColors)?d.selectedColors:Object.keys(kg);
+      var ck=chosen.map(function(k){return k+(kg[k]?':'+kg[k]+'KG':'');}).join('、');
+      h+=pair('颜色KG',ck||'未选颜色');
+      h+=pair('交胚目标厂',d.raSelNm||d.raNm)+pair('交胚地址',d.ra)+pair('收货人',[d.raCt,d.raPh].filter(Boolean).join(' '));
       h+=pair('注意事项',d.note)+pair('备注',d.rm);
     }else{
       h+=pair('染厂',d.facNm)+pair('联系人',(d.ct||'')+(d.ph?' '+d.ph:''))+pair('交期',d.due);
@@ -11758,9 +11864,21 @@ function openProcDocView(r){
       h+=pair('缩水',(d.sw?'W'+d.sw+'% ':'')+(d.sl?'L'+d.sl+'% ':'')+(d.sn?'N'+d.sn+'% ':'')+(d.sk?'斜度'+d.sk+' ':'')+(d.sm||''));
       h+=pair('工序',(d.procOrder||[]).join(' → '));
       h+=pair('包装',(d.pkg||[]).join('、'));
-      var vat=(d.vatCode||[]).map(function(c,i){var q=(d.vatQ1||[])[i]||'';return c?(c+(q?'('+q+')':'')):'';}).filter(Boolean).join('、');
-      h+=pair('落缸色号',vat)+pair('选染颜色',(d.selectedVatColors||[]).join('、'));
-      h+=pair('特殊注意',d.pj)+pair('批色说明',d.pjNote)+pair('补充备注',d.rm);
+      var names=d.procState&&d.procState.names;
+      var vats=issued&&issued.vatColors;
+      if(!Array.isArray(vats)){
+        // 旧版缺少行名时保留原始色号与公斤，不拿现销售单行号拼接色名。
+        var count=Math.max((d.vatCode||[]).length,(d.vatQ1||[]).length,(names||[]).length);
+        vats=[];
+        for(var i=0;i<count;i++){
+          var nm=names&&names[i];
+          if(nm&&Array.isArray(d.selectedVatColors)&&d.selectedVatColors.indexOf(nm)<0)continue;
+          vats.push({nm:nm,code:(d.vatCode||[])[i],q1:(d.vatQ1||[])[i],rm:(d.vatRm||[])[i]});
+        }
+      }
+      var vat=vats.map(function(c){return [c.nm,c.code,c.q1?c.q1+'KG':'',c.rm].filter(Boolean).join(' ');}).filter(Boolean).join('、');
+      h+=pair('落缸明细',vat)+pair('选染颜色',(d.selectedVatColors||[]).join('、'));
+      h+=pair('特殊注意',d.pjNote)+pair('补充备注',d.rm);
       h+=pair('织厂(收胚来源)',d.wb)+pair('收胚地址',d.ra)+pair('收胚联系',(d.rct||'')+(d.rph?' '+d.rph:''));
       h+=pair('交货地址',d.da)+pair('交货联系',(d.dc||'')+(d.dp?' '+d.dp:''));
     }
@@ -11780,7 +11898,7 @@ function openProcDocView(r){
   var revs=doc.revisions||[];
   if(revs.length){
     var rh=document.createElement('div');rh.style.cssText='margin-top:12px;font-size:11px;font-weight:700;color:#B45309';
-    rh.textContent='📜 历史下达版本（解锁留痕，共 '+revs.length+' 版）— 上面是当前版，下面是"当时下达的原样"';
+    rh.textContent='📜 历史下达版本（解锁留痕，共 '+revs.length+' 版）';
     cardEl.appendChild(rh);
     revs.slice().reverse().forEach(function(rv,i){
       var box=document.createElement('div');box.style.cssText='border:1px solid #FDE68A;background:#FFFBEB;border-radius:8px;margin-top:8px;overflow:hidden';
@@ -11794,10 +11912,22 @@ function openProcDocView(r){
   }
   var btns=document.createElement('div');btns.style.cssText='display:flex;gap:8px;justify-content:flex-end;margin-top:14px';
   btns.appendChild(mkBtn('去加工单页(可打印/编辑)','btn bsm bq',function(){
-    ov.remove();
     var baseOid=String(doc.ordId||'').split('::')[0];
-    if(isW){window._wdActiveTaskKey=doc.ordId;go('dw');setTimeout(function(){if(typeof setDWord==='function')setDWord(baseOid);},80);}
-    else{window._ddActiveTaskKey=doc.ordId;go('dd');setTimeout(function(){if(typeof setDDord==='function')setDDord(baseOid);},80);}
+    var tasks=isW?getWDTasks(baseOid):getDDTasks(baseOid);
+    if(!tasks.some(function(t){return t.ordId===doc.ordId;}))return alert('此加工单已变动，请重新打开档案。');
+    if(!DB.orders.some(function(o){return o.id===baseOid;}))return alert('原销售订单已不存在，请以档案记录为准。');
+    ov.remove();
+    // 先创建编辑器，再同步定位到子单，避免切销售单时清空任务标识。
+    if(isW){
+      go('dw');
+      window._wdCurrentOrderId=baseOid;
+      window._wdActiveTaskKey=doc.ordId;
+      setDWord(baseOid);
+    }else{
+      go('dd');
+      window._ddActiveTaskKey=doc.ordId;
+      setDDord(baseOid);
+    }
   }));
   btns.appendChild(mkBtn('关闭','btn bp',function(){ov.remove();}));
   cardEl.appendChild(btns);

@@ -783,11 +783,12 @@ test('加工单数量联动(A方案):草稿随销售订单·手动改过则保�
   if (!/this\.dataset\.manual='1';paintQHint\(\);/.test(html)) throw new Error('染整落缸数改过未记手动');
   if (!/vatQ1Manual:/.test(html)) throw new Error('染整未保存 vatQ1Manual 手动标记');
   // 织厂颜色KG:同口径
-  if (!/var wLive=String\(c\.finQty\|\|c\.prodQty\|\|c\.qty\|\|''\)/.test(html)) throw new Error('织厂颜色KG未取销售订单最新量');
+  if (!/var wLive=String\(c\.finQty\|\|c\.prodQty\|\|\(c\.unit==='米'\?'':c\.qty\)\|\|''\)/.test(html)) throw new Error('织厂颜色KG未取销售订单最新公斤量或误取米数');
   if (!/colorKgManualMap:/.test(html)) throw new Error('织厂未保存 colorKgManualMap 手动标记');
-  if (!/else if\(wasManual&&hasSaved\)\{inp\.value=cfg\.colorKgMap\[nm\];/.test(html)) throw new Error('织厂回填未做"仅手动颜色用存值"');
+  if (!/else if\(wasManual\)\{inp\.value=hasSaved\?cfg\.colorKgMap\[nm\]:'';/.test(html)) throw new Error('织厂回填未做"仅手动颜色用存值"');
   // #2 染整下达后:色号/落缸数/备注(dvc/dvq1/dvr)也必须锁死
-  if (!/\/\^dv\[cqr\]\/\.test\(el\.id\|\|''\)/.test(html)) throw new Error('染整下达后色号/落缸数/备注未锁(生产事故)');
+  const ddLock=html.slice(html.indexOf('function setDDReadOnly('),html.indexOf('function renderDDActions('));
+  if (!ddLock.includes("root.querySelectorAll('input,select,textarea,button')") || !ddLock.includes('el.disabled=!!isIssued;')) throw new Error('染整下达后色号/落缸数/备注未锁(生产事故)');
   // #1 织厂/染整订单选择器默认隐藏已全部出货完成,但已建过加工单的保留
   if (!/_wdOrdIds\[o\.id\]\)return true;return !isOrderFullyShipped\(o\)/.test(html)) throw new Error('织厂订单选择器未隐藏已完成订单(保留已建单)');
   if (!/_ddOrdIds\[o\.id\]\)return true;return !isOrderFullyShipped\(o\)/.test(html)) throw new Error('染整订单选择器未隐藏已完成订单(保留已建单)');

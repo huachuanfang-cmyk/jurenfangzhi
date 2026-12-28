@@ -134,8 +134,8 @@ input[type=number]{-moz-appearance:textfield}
 .qt-wrap td.qt-exp-row{background:#fff8f8}
 .qt-wrap tr:hover td.qt-exp-row{background:#ffefef}
 </style>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
+<script src="/supabase-2.105.4.js"></script>
 </head>
 <body>
 <canvas id="bg-canvas"></canvas>
@@ -152,11 +152,11 @@ input[type=number]{-moz-appearance:textfield}
       <input type="email" id="login-email" placeholder="输入你的邮箱" autocomplete="email">
       <label>密码</label>
       <input type="password" id="login-pwd" placeholder="输入密码" autocomplete="current-password">
-      <label style="font-size:12px;display:flex;align-items:center;gap:5px;margin:4px 0;cursor:pointer"><input type="checkbox" id="login-remember" checked> 记住登录</label>
+      <label style="font-size:12px;display:flex;align-items:center;gap:5px;margin:4px 0;cursor:pointer"><input type="checkbox" style="width:auto;margin:0" id="login-remember" checked> 记住登录</label>
       <button class="btn-primary" id="login-btn">登 录</button>
       <!-- 注册已关闭，仅允许已创建的用户登录 -->
     </div>
-    <div id="login-ver">v9.0.0 · 数据已迁移至云端</div>
+    <div id="login-ver">登录保护 1228.1</div>
   </div>
 </div>
 <div id="app" style="display:none">
@@ -205,7 +205,7 @@ input[type=number]{-moz-appearance:textfield}
 <div id="mn">
   <div class="topb">
     <div><h1 id="pt">工作台</h1><p id="ps">东莞市巨人纺织有限公司</p></div>
-    <div style="text-align:center;font-size:11px;color:var(--t3)"><div id="clk"></div><div id="app-build" style="font-size:10px" title="当前前端版本">加工单保护 1219.1</div></div>
+    <div style="text-align:center;font-size:11px;color:var(--t3)"><div id="clk"></div><div id="app-build" style="font-size:10px" title="当前前端版本">登录保护 1228.1</div></div>
     <div style="display:flex;gap:6px"><button id="chpwd-btn" class="btn bs bsm" style="display:none;font-size:12px;padding:4px 10px" title="修改我的登录密码" onclick="openChangePassword()">🔑 修改密码</button><button id="lock-btn" class="btn bs bsm" style="display:none;font-size:14px;padding:4px 10px" title="一键锁屏" onclick="lockScreen()">🔒</button><button id="logout-btn" class="btn bs bsm" style="display:none">安全退出</button></div>
   </div>
   <div class="pg" id="pg"></div>
@@ -1579,9 +1579,18 @@ function openIntegrityRepairTool(){
 
 function isOnline(){return navigator.onLine!==false;}
 
+async function erpFetch(url,opts){
+  if(!String(url).startsWith(SUPABASE_URL+'/auth/v1/')||!AbortSignal.timeout)return fetch(url,opts);
+  var signal=AbortSignal.timeout(15000);
+  if(opts&&opts.signal){
+    if(!AbortSignal.any)return fetch(url,opts);
+    signal=AbortSignal.any([opts.signal,signal]);
+  }
+  return fetch(url,Object.assign({},opts,{signal:signal}));
+}
 function initSupabase(){
   if(!_supabase && window.supabase){
-    _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth:{persistSession:true}});
+    _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth:{persistSession:true},global:{fetch:erpFetch}});
     _supabaseData = _supabase;
   }
   return _supabase;
@@ -2544,20 +2553,27 @@ document.addEventListener('visibilitychange',function(){
   }).catch(function(){});
 });
 
+function loginProblem(e){
+  var code=e&&e.code,status=e&&e.status;
+  if(code==='sdk_missing')return '登录组件未加载，请按 Ctrl + F5 重新加载网页。';
+  if(code==='invalid_credentials'||/invalid login credentials/i.test(e&&e.message))return '邮箱或密码不正确，请检查自动填充的账号和密码。';
+  if(code==='email_not_confirmed')return '邮箱尚未验证，请先完成邮箱验证。';
+  if(status===429||code==='over_request_rate_limit')return '登录请求过于频繁，请稍后再试。';
+  if(status>=500)return '登录服务暂时不可用（'+status+'），请稍后再试。';
+  if(e&&['QuotaExceededError','SecurityError'].includes(e.name))return '浏览器无法保存登录信息，请检查网站存储权限和可用空间。';
+  if(e&&(e.name==='AuthRetryableFetchError'||/fetch|network|timeout|timed out|abort/i.test(e.name+' '+e.message)))return '连接登录服务失败或超时，请检查网络或切换网络后重试。';
+  return '登录未完成，请稍后重试。错误代码 '+(code||status||'AUTH');
+}
 async function authLogin(email, pwd){
   initSupabase();
-  if(!_supabase) return false;
-  try {
+  if(!_supabase) throw {code:'sdk_missing'};
     var {data, error} = await _supabase.auth.signInWithPassword({email:email, password:pwd});
     if(error) throw error;
+    if(!data||!data.session||!data.user)throw {code:'no_session'};
     _authUser = data.user;
     var rm = document.getElementById('login-remember');
     localStorage.setItem('gjr5_remember', (rm && rm.checked) ? '1' : '');
     return true;
-  } catch(e) {
-    showToast('登录失败：'+e.message, 'error');
-    return false;
-  }
 }
 
 // 管理员在用户管理里为员工创建登录账号（设初始密码）
@@ -2606,7 +2622,7 @@ async function authCheckSession(){
   if(!_supabase) return null;
   try {
     if(localStorage.getItem('gjr5_remember') !== '1'){
-      await _supabase.auth.signOut();
+      await _supabase.auth.signOut({scope:'local'});
       return null;
     }
     var {data, error} = await _supabase.auth.getSession();
@@ -2628,14 +2644,18 @@ function bindAuthUI(){
   if(!loginBtn) return;
   loginBtn.onclick = async function(){
     var email = emailInp.value.trim();
-    var pwd = pwdInp.value.trim();
+    var pwd = pwdInp.value;
     if(!email || !pwd){ errEl.textContent = '请输入邮箱和密码'; return; }
     errEl.textContent = '';
     loginBtn.disabled = true; loginBtn.textContent = '登录中...';
-    var ok = await authLogin(email, pwd);
-    loginBtn.disabled = false; loginBtn.textContent = '登 录';
-    if(ok) await onAuthSuccess();
-    else errEl.textContent = '登录失败，请检查邮箱和密码';
+    try{
+      await authLogin(email,pwd);
+      await onAuthSuccess();
+    }catch(e){
+      errEl.textContent=loginProblem(e);
+    }finally{
+      loginBtn.disabled=false;loginBtn.textContent='登 录';
+    }
   };
   pwdInp.onkeydown = function(e){ if(e.key === 'Enter') loginBtn.click(); };
 
@@ -19965,6 +19985,8 @@ function runRegressionTests(){
     return;
   }
   bindAuthUI();
+  var startBtn=document.getElementById('login-btn');
+  startBtn.disabled=true;startBtn.textContent='检查登录状态…';
   try {
     var user = await authCheckSession();
     if(user){
@@ -19974,6 +19996,9 @@ function runRegressionTests(){
     }
   } catch(e) {
     showLogin();
+  } finally {
+    startBtn.disabled=false;startBtn.textContent='登 录';
+    if(!window.supabase)document.getElementById('login-err').textContent=loginProblem({code:'sdk_missing'});
   }
 })();
 </script>

@@ -177,6 +177,48 @@ with sync_playwright() as pw:
     assert e("_prints.at(-1).includes('103.00')&&_prints.at(-1).includes('105.00')")
     e("""()=>{DB.spots=[...DB.spots,{id:'plan',ordId:'order-A',unit:'kg',colors:[{nm:'粉红',code:'C47',buyQty:208,actQty:''}]}];
       window._fgTab='returned';pgFGStock()}""")
+    # Separate offline copy of the return so repair never contaminates the supplier-credit case.
+    original_page=p
+    snapshot=e("Object.fromEntries(['orders','fgreturns','fgouts','fgins','arecs'].map(k=>[k,DB[k]]).concat([['rolls',fgRolls()]]))")
+    p=fresh()
+    e=p.evaluate
+    e("s=>{saveFgRolls(s.rolls);delete s.rolls;Object.assign(DB,s)}",snapshot)
+    p.set_default_timeout(3000)
+    e("()=>{let o=DB.orders[0];o.colors=[{nm:'粉红',code:'C46'},{nm:'粉红',code:'C47'}]; DB.orders=[o];window._fgTab='returned';pgFGStock()}")
+    def repair():
+        p.get_by_text('🔧 回修入库',exact=True).last.click()
+        p.wait_for_function("document.querySelector('#fgi-vat')?.value==='7158R'")
+        assert 'C47' in p.locator('#fgi-clr option:checked').inner_text()
+    def enter_m(m):
+        e("m=>{const i=document.querySelector('.fgi-roll-row')._mInp;i.value=m;i.dispatchEvent(new Event('input'))}",m)
+    def save_in():
+        p.locator('#ov .mf .bp').last.click()
+        p.wait_for_timeout(300)
+    repair()
+    e('cm()')
+    repair()
+    enter_m(102)
+    save_in()
+    assert e("fgRolls().filter(r=>r.status==='returned').length===2&&!fgRolls().some(r=>r.repairOf)")
+    p.locator('.repair-original').last.uncheck()
+    save_in()
+    assert e("DB.fgreturns[0].status==='pending'&&fgRolls().filter(r=>r.status==='returned').length===1&&fgRolls().at(-1).colorCode==='C47'"),(dialogs,errors)
+    repair()
+    enter_m(104)
+    save_in()
+    assert e("DB.fgreturns[0].status==='repaired'&&new Set(fgRolls().filter(r=>r.repairOf).map(r=>r.repairOf)).size===2&&arecComputeTotals(DB.arecs[0]).balance===37980")
+    e("openFGInM(null)")
+    p.select_option('#fgi-ord','order-A',force=True)
+    p.select_option('#fgi-clr',label='✓ 粉红 (C47)')
+    p.fill('#fgi-vat','TEST777')
+    enter_m(103)
+    save_in()
+    assert e("fgRolls().at(-1).colorCode==='C47'&&fgRolls().at(-1).vatNo==='TEST777'&&DB.orders[0].colors[0].clrStatus!=='finished'"),(dialogs,errors)
+    assert not errors,errors
+    print('PASS partial repair, shade selection and unchanged return balance')
+    p.close()
+    p=original_page
+    e=p.evaluate
     p.get_by_text('↩ 退回布行',exact=True).last.click()
     assert '1289.60' in p.inner_text('.lite-ov')
     p.get_by_text('确认退回布行',exact=True).last.click()

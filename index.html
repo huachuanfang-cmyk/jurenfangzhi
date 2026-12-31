@@ -136,7 +136,7 @@ input[type=number]{-moz-appearance:textfield}
 /* Desktop workspace — screen only, independent of document templates */
 @media screen{
  #app,#ov{--bg:#f1f5fa;--b3:#f4f7fc;--bd:#d6e0ed;--tx:#192d47;--t2:#435b76;--t3:#61758d;--p:#115dc7;--pd:#153e76;--f:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-family:var(--f);font-variant-numeric:tabular-nums}
- #sb{background:linear-gradient(165deg,#102f55,#102440 68%);scrollbar-width:thin;scrollbar-color:#395273 transparent}
+ #sb{background:#0D47A1;scrollbar-width:thin;scrollbar-color:#395273 transparent}
  #sb .la{padding:16px;gap:11px}
  #sb .ln{font-size:15px;letter-spacing:1px}
  #sb .ls,#sb .nl{color:#99b5d6}
@@ -16529,12 +16529,12 @@ function pgFGStock(){
   // 注意：必须用 localStorage.getItem 而非 DB.load，因为 DB.load 对不存在的 key 返回 []（空数组为 truthy）
   if(!localStorage.getItem(DB.k('_repair_fix_1'))){
     var _mRolls=fgRolls();var _mFixed=0;
-    _mRolls.forEach(function(r){if(r.status==='repaired'){r.status='returned';delete r.resolvedAt;_mFixed++;}});
+    _mRolls.forEach(function(r){if(r.status==='repaired'&&!r.repairInId){r.status='returned';delete r.resolvedAt;_mFixed++;}});
     if(_mFixed){
       saveFgRolls(_mRolls);
       rolls=_mRolls; // 更新本次使用的rolls引用
       var _mFgrets=DB.fgreturns||[];
-      _mFgrets.forEach(function(ret){if(ret.status==='repaired'){ret.status='completed';delete ret.resolvedAt;delete ret.repairNote;}});
+      _mFgrets.forEach(function(ret){if(ret.status==='repaired'&&!ret.repairInId){ret.status='completed';delete ret.resolvedAt;delete ret.repairNote;}});
       DB.fgreturns=_mFgrets;
       console.log('[修复] 恢复 '+_mFixed+' 条中断的回修疋料至退货待处理状态');
       showToast('已自动恢复 '+_mFixed+' 条回修中断的退货记录至"退货待处理"','info');
@@ -17419,11 +17419,11 @@ function pgFGStock(){
       var retReasonMap={};(DB.fgreturns||[]).forEach(function(ret){if(ret.id&&ret.reason)retReasonMap[ret.id]=ret.reason;});
       var retGroup={};
       returnedRolls.forEach(function(r){
-        var vk=JSON.stringify([r.vatNo,r.retId,r.colorNm,r.colorCode]);
+        var vk=JSON.stringify([r.ordId,r.vatNo,r.retId,r.colorNm,r.colorCode]);
         if(!retGroup[vk]){
           var ord2=orders.find(function(x){return x.id===r.ordId;})||{};
           var clrObj2=(ord2.colors||[]).find(function(c){return c.nm===r.colorNm;})||{};
-          retGroup[vk]={vatNo:r.vatNo||'—',ordNo:r.ordNo,ordId:r.ordId,custNm:r.custNm||ord2.custNm||'',colorNm:r.colorNm,colorCode:r.colorCode||clrObj2.code||'',cnt:0,kg:0,m:0,rollIds:[],reason:retReasonMap[r.retId]||'',retId:r.retId||''};
+          retGroup[vk]={vatNo:r.vatNo||'—',ordNo:r.ordNo,ordId:r.ordId,custNm:r.custNm||ord2.custNm||'',colorNm:r.colorNm,colorCode:r.colorCode||((ord2.colors||[]).filter(c=>c.nm===r.colorNm).length===1?clrObj2.code:'')||'',cnt:0,kg:0,m:0,rollIds:[],reason:retReasonMap[r.retId]||'',retId:r.retId||''};
         }
         if(!retGroup[vk].reason&&r.retId)retGroup[vk].reason=retReasonMap[r.retId]||'';
         retGroup[vk].cnt++;
@@ -17456,7 +17456,7 @@ function pgFGStock(){
         tr.appendChild(mkRetTd(esc(g.vatNo),'font-weight:700;color:#991B1B;font-family:monospace'));
         tr.appendChild(mkRetTd(esc(g.ordNo||''),'font-weight:600;color:#7F1D1D;font-family:monospace;font-size:10.5px'));
         tr.appendChild(mkRetTd(esc(g.custNm||'—'),'font-size:11px;color:#7F1D1D'));
-        tr.appendChild(mkRetTd(esc(g.colorNm||''),'font-weight:600;font-size:11px;color:#7F1D1D'));
+        tr.appendChild(mkRetTd(esc((g.colorNm||'')+(g.colorCode?' · '+g.colorCode:'')),'font-weight:600;font-size:11px;color:#7F1D1D'));
         tr.appendChild(mkRetTd(fmtPcsKgM(g.cnt,g.kg,g.m,false),'text-align:center;font-weight:700;color:#DC2626'));
         tr.appendChild(mkRetTd(esc(g.reason||'—'),'color:#B91C1C;font-size:11px'));
         var opTd=mkRetTd('','text-align:center;white-space:nowrap;display:flex;gap:4px;flex-wrap:wrap;justify-content:center');
@@ -17481,15 +17481,13 @@ function pgFGStock(){
         // 注意：旧疋状态改变延迟到登记入库弹窗保存成功后，避免弹窗取消导致数据不一致
         opTd.appendChild(mkBtn('🔧 回修入库','btn bsm bs',(function(gk){return function(){
           var gd=retGroup[gk];if(!gd)return;
-          if(!confirm('确认「回修入库」？\n\n系统会打开登记入库弹窗，请填写回修后的实际重量，\n保存成功后原退货疋将自动标记为"已回修"。'))return;
-          // 仅存入上下文，不立即修改疋状态（防止弹窗取消后数据孤立）
-          window._fgiRepairContext=gd;
+          if(!confirm('确认「回修入库」？\n请勾选本次回修的原疋，按顺序填写实际重量或米数。未勾选的疋保留待处理。'))return;
           // 打开登记入库，预填订单/颜色/缸号
           cm();
           setTimeout(function(){
             window._fgTab='stock';
             // 存回修预填数据，openFGInM 挂载后自动读取
-            window._fgiRepairPrefill={ordId:gd.ordId,colorNm:gd.colorNm,vatNo:gd.vatNo,reason:gd.reason||''};
+            window._fgiRepairContext=gd;
             openFGInM(null);
           },100);
         };})(k)));
@@ -18528,6 +18526,9 @@ function openFGInM(id){
   // 防止弹窗取消后上下文残留污染下一次打开的普通入库弹窗
   var _repairCtx=window._fgiRepairContext||null;
   window._fgiRepairContext=null;
+  const shadeKey=(nm,code)=>JSON.stringify([nm,String(code||'')]);
+  const entryKey=(c,i)=>JSON.stringify([c.nm,String(c.code||''),i]);
+  const repairChecks=[];
   var modal=buildModal('登记成品入库','mxl',function(body){
 
     // ── 第一步：选订单（组合式下拉 Combobox）──
@@ -18542,7 +18543,7 @@ function openFGInM(id){
       var cs=o.colors||[];if(!cs.length)return false;
       var ordRolls=_getFgiRolls().filter(function(r){return r.ordId===o.id&&!isInactiveFgRoll(r);});
       if(!ordRolls.length)return false;  // 完全没有入库记录 → 未入库
-      return cs.every(function(c){return ordRolls.some(function(r){return r.colorNm===c.nm;});});
+      return cs.every(function(c){return ordRolls.some(function(r){return shadeKey(r.colorNm,r.colorCode)===shadeKey(c.nm,c.code);});});
     }
     function _ordMatchesSearch(o,q){
       if(!q)return true;q=q.toLowerCase();
@@ -18857,21 +18858,21 @@ function openFGInM(id){
       // 找已有入库记录的颜色
       var existRolls=fgRolls();
       var hasStockClrs={};
-      existRolls.forEach(function(r){if(r.ordId===ordId&&!isInactiveFgRoll(r))hasStockClrs[r.colorNm]=true;});
+      existRolls.forEach(function(r){if(r.ordId===ordId&&!isInactiveFgRoll(r))hasStockClrs[shadeKey(r.colorNm,r.colorCode)]=true;});
       // 填颜色选项：未入库排前，已入库排后加✓标记
       colorSel.appendChild(new Option('请选择颜色',''));
       var noStock=[];var hasStock=[];
       (o.colors||[]).forEach(function(c){
-        if(hasStockClrs[c.nm])hasStock.push(c);
+        if(hasStockClrs[shadeKey(c.nm,c.code)])hasStock.push(c);
         else noStock.push(c);
       });
       noStock.forEach(function(c){
-        colorSel.appendChild(new Option(c.nm+(c.code?' ('+c.code+')':''),c.nm));
+        colorSel.appendChild(new Option(c.nm+(c.code?' ('+c.code+')':''),entryKey(c,o.colors.indexOf(c))));
       });
       if(hasStock.length){
         var sep=document.createElement('option');sep.disabled=true;sep.textContent='── 已有入库记录 ──';colorSel.appendChild(sep);
         hasStock.forEach(function(c){
-          colorSel.appendChild(new Option('✓ '+c.nm+(c.code?' ('+c.code+')':''),c.nm));
+          colorSel.appendChild(new Option('✓ '+c.nm+(c.code?' ('+c.code+')':''),entryKey(c,o.colors.indexOf(c))));
         });
       }
       // 找织厂信息
@@ -18886,11 +18887,10 @@ function openFGInM(id){
         (o.width&&o.weight?o.width+(o.widthUnit||'cm')+'*'+o.weight+'G/M2  ':'')+
         '<span style="color:#854F0B;font-size:10px">以上资料自动从订单带入，无需重填</span>';
       colorSel.onchange=function(){
-        var clrNm=this.value;
-        var clrObj=(o.colors||[]).find(function(c){return c.nm===clrNm;})||{};
+        var clrObj=o.colors.find((c,i)=>entryKey(c,i)===this.value)||{};
+        var existNote=infoBar.querySelector('.clr-note');
+        if(existNote)existNote.remove();
         if(clrObj.code){
-          var existNote=infoBar.querySelector('.clr-note');
-          if(existNote)existNote.remove();
           var noteSpan=document.createElement('span');noteSpan.className='clr-note';
           noteSpan.style.cssText='display:inline-block;margin-left:8px;background:#E6F1FB;color:#0C447C;padding:1px 8px;border-radius:99px;font-size:10px';
           noteSpan.textContent='色号：'+clrObj.code;
@@ -18905,21 +18905,39 @@ function openFGInM(id){
     setTimeout(updateStats,0);
 
     // ── 回修入库预填（从退货待处理页跳转而来）──
-    var _pf=window._fgiRepairPrefill;
-    if(_pf){
-      window._fgiRepairPrefill=null; // 用完即清
+    if(_repairCtx){
+      const _pf=_repairCtx;
+      const panel=document.createElement('div');
+      panel.style.cssText='padding:10px;background:#eff6ff;color:#164880;margin:8px 0;border-radius:6px';
+      panel.textContent='本次回修 · 勾选已回厂的原疋，按勾选项从左到右依次录入新数量。未勾选的保留待处理。';
+      const choices=document.createElement('div');
+      choices.style.cssText='display:flex;gap:8px;flex-wrap:wrap;max-height:125px;overflow:auto;margin-top:6px';
+      panel.append(choices);
+      step1.after(panel);
+      const rolls=fgRolls();
+      _pf.rollIds.forEach((id,i)=>{
+        const r=rolls.find(r=>r.id===id);
+        if(!r)return;
+        const label=document.createElement('label'),check=document.createElement('input');
+        check.type='checkbox';check.className='repair-original';check.value=id;check.checked=true;
+        check.style.cssText='width:16px;height:16px;vertical-align:middle;margin-right:4px';
+        label.style.cssText='background:white;padding:5px;border:1px solid #bfd4ef;border-radius:5px;cursor:pointer';
+        label.append(check,'原疋 '+(r.rollNo||i+1)+' · '+fmtKgM(+r.kg||0,+r.m||0));
+        choices.append(label);repairChecks.push(check);
+      });
+      cbInp.disabled=true;
+      cbInp.value=_pf.ordNo+' — '+(_pf.custNm||'');
       setTimeout(function(){
-        // ① 设置订单（hidden select + 触发 onchange 填充颜色选项）
-        var ordSel2=document.getElementById('fgi-ord');
-        if(ordSel2&&_pf.ordId){
-          ordSel2.value=_pf.ordId;
-          if(ordSel2.onchange)ordSel2.onchange.call(ordSel2); // 同步填充颜色选项
-        }
-        // ② 设置颜色（onchange已同步填好选项，直接按value赋值）
-        var clrSel2=document.getElementById('fgi-clr');
-        if(clrSel2&&_pf.colorNm){
-          clrSel2.value=_pf.colorNm;
-          if(clrSel2.onchange)clrSel2.onchange.call(clrSel2);
+        if(!ordSel.isConnected)return;
+        ordSel.value=_pf.ordId;
+        ordSel.onchange();
+        const order=ords.find(o=>o.id===_pf.ordId);
+        if(!order)return;
+        const matches=order.colors.filter(c=>c.nm===_pf.colorNm&&(!_pf.colorCode||String(c.code||'')===String(_pf.colorCode)));
+        if(matches.length===1){
+          colorSel.value=entryKey(matches[0],order.colors.indexOf(matches[0]));
+          colorSel.disabled=true;
+          colorSel.onchange();
         }
         // ③ 缸号：原缸号 + 'R'（回修标准后缀，如 23-04520-C → 23-04520-CR）
         var vatEl=document.getElementById('fgi-vat');
@@ -18931,22 +18949,18 @@ function openFGInM(id){
         // ④ 备注预填
         var rmEl2=document.getElementById('fgi-rm');
         if(rmEl2)rmEl2.value='回修入库（原退货原因：'+(_pf.reason||'—')+'）';
-        // ⑤ 更新 combobox 显示（找到 ordSel 前的兄弟combobox，更新 input 显示）
-        var cb2=document.querySelector('#fgi-ord-wrap,input[data-cb-for="fgi-ord"],.combobox-wrap');
-        if(!cb2){
-          // 兜底：直接在infoBar上面加提示
-          var infoBar2=document.getElementById('fgi-info');
-          if(infoBar2){var repNote=document.createElement('div');repNote.style.cssText='background:#FEF3C7;border:1px solid #F59E0B;border-radius:6px;padding:6px 12px;font-size:11px;font-weight:700;color:#B45309;margin-top:6px';repNote.textContent='🔧 回修入库 — 已预填订单/颜色，缸号末尾已加R，请确认后保存';infoBar2.parentNode.insertBefore(repNote,infoBar2.nextSibling);}
-        }
       },50);
     }
 
   },function(){
     var ordId=(document.getElementById('fgi-ord')||{value:''}).value;
-    var o=ords.find(function(x){return x.id===ordId;});
-    if(!ordId||!o)return alert('请选择订单');
-    var colorNm=(document.getElementById('fgi-clr')||{value:''}).value;
-    if(!colorNm)return alert('请选择颜色');
+    const orders=DB.orders;
+    const o=orders.find(x=>x.id===ordId&&x.status!=='cancelled');
+    if(!o)return alert('请选择有效订单');
+    const key=document.getElementById('fgi-clr').value;
+    const clrObj=(o.colors||[]).find((c,i)=>entryKey(c,i)===key);
+    if(!clrObj)return alert('请选择颜色。若订单已变更，请重新打开入库窗口');
+    const colorNm=clrObj.nm;
     var vatNo=(document.getElementById('fgi-vat')||{value:''}).value;
     if(!vatNo)return alert('请填写缸号');
     // 缸号重复预警
@@ -18954,7 +18968,7 @@ function openFGInM(id){
     if(dupRolls.length>0&&!confirm('⚠️ 缸号 '+vatNo+' 已有 '+dupRolls.length+' 匹记录（在库/已出货），确认重复入库？\n\n点「确定」继续入库，点「取消」返回修改。'))return;
     var date=(document.getElementById('fgi-date')||{value:''}).value;
     // 色号从订单读
-    var clrObj=(o.colors||[]).find(function(c){return c.nm===colorNm;})||{};
+
     var colorCode=clrObj.code||'';
     // 织厂从wdocs读
     var wdoc=(DB.wdocs||[]).find(function(w){return w.ordId===ordId;})||{};
@@ -18973,41 +18987,52 @@ function openFGInM(id){
       });
     });
     if(!validRolls.length)return alert('请至少录入一匹（填写 KG 或 米数 任一项）');
+    const existRolls=fgRolls();
+    const originals=repairChecks.filter(c=>c.checked).map(c=>existRolls.find(r=>r.id===c.value));
+    if(_repairCtx){
+      const g=_repairCtx;
+      if(ordId!==g.ordId||colorNm!==g.colorNm||(g.colorCode&&String(colorCode)!==String(g.colorCode)))return alert('回修须与退货订单、颜色和色号一致，请核对');
+      if(originals.length!==validRolls.length)return alert('已勾选 '+originals.length+' 疋，录入 '+validRolls.length+' 疋。分批回修请取消勾选未回厂的原疋。');
+      if(originals.some(r=>!r||r.status!=='returned'||(r.retId||'')!==g.retId||r.ordId!==ordId||r.colorNm!==colorNm||(r.colorCode&&String(r.colorCode)!==String(colorCode))))return alert('原疋状态已变化，请重新打开退货待处理');
+    }
     var inNo=fgInNo();
     var inRec={id:'fgi_'+Date.now(),no:inNo,date:date,ordId:ordId,ordNo:o.no,custNm:o.custNm||'',colorNm:colorNm,colorCode:colorCode,vatNo:vatNo,wvFac:wvFac,rollCount:validRolls.length};
     var list=DB.fgins||[];list.push(inRec);DB.fgins=list;
-    var existRolls=fgRolls();
-    validRolls.forEach(function(r){
+    validRolls.forEach(function(r,i){
       existRolls.push({
-        id:r.id,inId:inRec.id,ordId:ordId,ordNo:o.no,custNm:o.custNm||'',fab:o.fab||'',
+        ...(originals[i]?{repairOf:originals[i].id}:{}),id:r.id,inId:inRec.id,ordId:ordId,ordNo:o.no,custNm:o.custNm||'',fab:o.fab||'',
         colorNm:colorNm,colorCode:colorCode,vatNo:vatNo,wvFac:wvFac,
         rollNo:r.rollNo,kg:r.kg,m:r.m,rm:r.rm,status:'in',outId:''
       });
     });
+    const _rcNow=new Date().toISOString();
+    originals.forEach(r=>{r.status='repaired';r.resolvedAt=_rcNow;r.repairInId=inRec.id;});
     saveFgRolls(existRolls);
-    // 回修入库：保存成功后，才将原退货疋标记为"已回修"（避免取消弹窗时数据孤立）
+    let remaining=0;
     if(_repairCtx){
-      var _rcNow=new Date().toISOString();
-      var _rcAllR=fgRolls(); // 重新读取（包含刚保存的新回修疋）
-      (_repairCtx.rollIds||[]).forEach(function(rid){
-        var rl=_rcAllR.find(function(x){return x.id===rid;});
-        if(rl){rl.status='repaired';rl.resolvedAt=_rcNow;}
-      });
-      saveFgRolls(_rcAllR);
+      remaining=existRolls.filter(r=>r.status==='returned'&&(_repairCtx.retId?r.retId===_repairCtx.retId:_repairCtx.rollIds.includes(r.id))).length;
       if(_repairCtx.retId){
         var _rcFgrets=DB.fgreturns||[];
         var _rcFr=_rcFgrets.find(function(x){return x.id===_repairCtx.retId;});
-        if(_rcFr){_rcFr.status='repaired';_rcFr.resolvedAt=_rcNow;_rcFr.repairNote='回修后重新登记入库';}
+        if(_rcFr){
+          _rcFr.status=remaining?'pending':'repaired';
+          if(remaining)delete _rcFr.resolvedAt;else _rcFr.resolvedAt=_rcNow;
+          _rcFr.repairInId=inRec.id;
+          _rcFr.repairNote=remaining?'分批回修，剩余 '+remaining+' 疋待处理':'回修后重新登记入库';
+        }
         DB.fgreturns=_rcFgrets;
       }
       _repairCtx=null; // 防止同一弹窗连续保存多缸时重复执行
     }
     window._fgLastAction={type:'in',ordId:ordId,ordNo:o.no,custNm:o.custNm||'',ts:Date.now()};window._fgTab='stock';
-    pgFGStock(); // 保存后立即刷新背后的库存列表，无需手动刷新
-    // 自动推进颜色状态
-    var ord2=DB.orders.find(function(x){return x.id===ordId;});
-    if(ord2){var clr2=(ord2.colors||[]).find(function(c){return c.nm===colorNm;});
-      if(clr2)clr2.clrStatus='finished';DB.orders=DB.orders;}
+    clrObj.clrStatus='finished';DB.orders=orders;
+    if(originals.length){
+      window._fgTab=remaining?'returned':'stock';
+      cm();pgFGStock();
+      showToast('回修入库 '+originals.length+' 疋，剩余 '+remaining+' 疋待处理','success');
+      return;
+    }
+    pgFGStock();
     // 保存成功：不跳主页，留在弹窗，清空疋明细等待继续录下一缸
     showToast('✓ 入库成功！'+inNo+' 共'+validRolls.length+'匹','success');
     // 清空缸号和疋明细，颜色清空等待重选，订单保持不变

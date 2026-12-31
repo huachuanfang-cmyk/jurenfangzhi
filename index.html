@@ -17495,11 +17495,20 @@ function openRollCard(r,grp){
   <div class="inputs" style="flex:1 1 370px;display:grid;grid-template-columns:1fr 1fr;gap:10px"></div>
   <div style="flex:1 1 350px;min-width:0;background:#eef3fa;padding:16px;border-radius:8px">
   <div style="display:flex;gap:10px;margin-bottom:12px"><label>纸宽<input type="number" value="80" min="25" max="300">mm</label><label>纸高<input type="number" value="115" min="20" max="300">mm</label></div>
+  <select aria-label="打印方式" style="width:100%;margin-bottom:8px"><option value="a4">L3250 · 单张居中进纸（A4 顶部）</option><option value="label">标签机 · 按标签尺寸打印</option></select>
+  <div class="offsets" style="display:flex;gap:10px;margin-bottom:8px"><label>左右 ±<input type="number" value="0" min="-30" max="30" step="0.5">mm</label><label>上边距<input type="number" value="8" min="0" max="40" step="0.5">mm</label></div>
+  <div class="guide" style="font-size:12px;color:#405574;margin-bottom:10px"></div>
   <div class="paper" style="background:white;color:black;width:100%;overflow:hidden"></div></div></div>
-  <footer style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="margin-right:auto;font-size:12px">只修改本张码卡，不改库存。打印请选择同尺寸纸张、实际大小。</span><button class="btn bs">复制码卡</button><button class="btn bp">打印码卡</button></footer>`;
+  <footer style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="margin-right:auto;font-size:12px">只修改本张码卡，不改库存。打印位置保存在本机。</span><button class="btn bs">复制码卡</button><button class="btn bp">打印码卡</button></footer>`;
   d.className='rollCard';
   var box=d.querySelector('.inputs'),paper=d.querySelector('.paper'),size=d.querySelectorAll('input'),buttons=d.querySelectorAll('button');
   var fields={},unit=document.createElement('select');
+  var mode=d.querySelector('select'),positionKey='rollCardPositionV1';
+  try{
+    var pref=JSON.parse(localStorage.getItem(positionKey));
+    if(pref&&pref.mode==='label')mode.value='label';
+    if(pref&&Number.isFinite(pref.x)&&Number.isFinite(pref.y)){size[2].value=pref.x;size[3].value=pref.y;}
+  }catch(err){}
   unit.add(new Option('cm','cm'));unit.add(new Option('英寸','英寸'));
   unit.value=/^(cm|厘米|公分)$/i.test(o.widthUnit||'cm')?'cm':'英寸';
   function field(key,name,value,suffix){
@@ -17571,6 +17580,11 @@ function openRollCard(r,grp){
   function render(){
     var v=k=>fields[k].value.trim(),pair=(a,k,b,j)=>[v(k)?a+'：'+v(k):'',v(j)?b+'：'+v(j):''].filter(Boolean).join('　');
     w=+size[0].value;h=+size[1].value;
+    var a4=mode.value==='a4';
+    d.querySelector('.offsets').style.display=a4?'flex':'none';
+    size[2].disabled=size[3].disabled=!a4;
+    var outside=a4&&(w+2*Math.abs(+size[2].value)>210||h+(+size[3].value)>297);
+    d.querySelector('.guide').textContent=outside?'超出 A4 范围，请调整尺寸或位置。':a4?'选 A4 纵向、100%、无边距，关闭页眉页脚。负数左移，正数右移。下方仅预览贴纸。':'选择相同尺寸的纸张，按实际大小打印。';
     buttons[2].disabled=!Array.from(d.querySelectorAll('input')).every(i=>i.validity.valid)||!w||!h;
     lines=['东莞市巨人纺织有限公司',pair('客户','customer','日期','date'),pair('客户订单号','po','款号','style'),pair('生产单号','no','编号','code'),v('fab')?'布料：'+v('fab'):'',
       v('width')||v('gsm')?'规格：'+[v('width')&&v('width')+unit.value,v('gsm')&&v('gsm')+' g/m²'].filter(Boolean).join(' × '):'',
@@ -17623,17 +17637,22 @@ function openRollCard(r,grp){
       font-=.25;content.style.fontSize=font+'px';
     }
     buttons[1].disabled=pending||!v('shade');
-    buttons[2].disabled=pending||!v('shade')||buttons[2].disabled||content.scrollHeight>content.clientHeight;
+    buttons[2].disabled=outside||pending||!v('shade')||buttons[2].disabled||content.scrollHeight>content.clientHeight;
   }
   buttons[0].onclick=()=>d.close();
   buttons[1].onclick=async()=>{try{await navigator.clipboard.writeText(lines.join('\n'));buttons[1].textContent='已复制';}catch(err){prompt('请手动复制',lines.join('  '));}};
   buttons[2].onclick=()=>{
     var win=window.open('','_blank');if(!win)return alert('请允许本站打开打印窗口');
-    win.document.write('<!doctype html><title>单疋码卡</title><style>@page{size:'+w+'mm '+h+'mm;margin:0}body{margin:0;width:'+w+'mm}*{box-sizing:border-box}</style><body></body>');
+    var a4=mode.value==='a4',x=+size[2].value,y=+size[3].value;
+    try{localStorage.setItem(positionKey,JSON.stringify({mode:mode.value,x:x,y:y}));}catch(err){}
+    var sheet=a4?'A4 portrait':w+'mm '+h+'mm';
+    var origin=a4?'position:absolute;left:'+((210-w)/2+x)+'mm;top:'+y+'mm;':'';
+    win.document.write('<!doctype html><title>单疋码卡</title><style>@page{size:'+sheet+';margin:0}body{margin:0}body>div{width:'+w+'mm;'+origin+'}*{box-sizing:border-box}</style><body></body>');
     win.document.close();
     var label=paper.firstChild.cloneNode(true);
     win.document.body.append(label);
     label.style.height=(h*.99)+'mm';
+    label.style.padding=(w*.05)+'mm';
     label.style.fontSize=(font*w/paper.clientWidth)+'mm';
     win.focus();win.print();
   };

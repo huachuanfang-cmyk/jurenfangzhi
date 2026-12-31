@@ -68,8 +68,15 @@ with sync_playwright() as pw:
     assert not errors,errors
     e("""()=>{DB.orders=DB.orders.map((o,i)=>({...o,colors:i?[{nm:'白',code:'W'}]:[{nm:'大红',code:'C63'},{nm:'大红',code:'C28'}]}));openRollCard({},{})}""")
     def card(k):return p.locator('[data-card="'+k+'"]')
+    modes=p.locator('.cardSource button')
+    def check_mode(index):
+        assert modes.evaluate_all("bs=>bs.map(b=>b.getAttribute('aria-pressed'))")==(['true','false'] if index==0 else ['false','true'])
+        assert modes.nth(0).bounding_box()['y']==modes.nth(1).bounding_box()['y']
+        assert modes.evaluate_all('bs=>bs.every(b=>b.scrollWidth<=b.clientWidth)')
+    check_mode(0)
     card('vat').fill('unknown')
     p.get_by_text('按订单选色',exact=True).click()
+    check_mode(1)
     q=p.locator('.rollCard input[type=search]')
     q.fill('719')
     p.locator('.rollCard .inputs button').last.click()
@@ -81,6 +88,7 @@ with sync_playwright() as pw:
     q.fill('G20260695')
     assert card('shade').input_value()=='W' and not card('vat').input_value()
     p.get_by_text('按缸号查找',exact=True).click()
+    check_mode(0)
     assert not card('shade').input_value() and not errors,errors
     print('PASS order sample labels')
     print('PASS profit sort, search, cost and month drilldown')

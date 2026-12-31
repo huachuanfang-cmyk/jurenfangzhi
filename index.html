@@ -11547,6 +11547,7 @@ function printQuot(id){
 function mcUnit(o){return /米|M/i.test(o.prUnit||'')?'米':'KG';}
 function mcQty(o,r){return Number(mcUnit(o)==='米'?r.m:r.kg)||0;}
 function mcColorKey(r){return JSON.stringify([r.colorNm||'',r.colorCode||'']);}
+function mcBatchKey(r){return JSON.stringify([mcColorKey(r),r.vatNo||'',r.inId||'']);}
 function openMultiColorSheet(){
   var orders=(DB.orders||[]).filter(function(o){return o.status!=='cancelled';});
   var rolls=fgRolls().map(function(r){return Object.assign({},r);});
@@ -11561,7 +11562,7 @@ function openMultiColorSheet(){
   }
   function shipMultiColor(o){
     var ordId=o.id,allR=fgRolls(),rollIds=confirmed.map(r=>r.id);
-    if(confirmed.some(r=>!allR.some(x=>x.id===r.id&&x.ordId===ordId&&x.colorNm===r.colorNm&&x.colorCode===r.colorCode&&mcQty(o,x)===mcQty(o,r)&&x.vatNo===r.vatNo))){
+    if(confirmed.some(r=>!allR.some(x=>x.id===r.id&&x.ordId===ordId&&x.colorNm===r.colorNm&&x.colorCode===r.colorCode&&mcQty(o,x)===mcQty(o,r)&&x.vatNo===r.vatNo&&x.inId===r.inId))){
       alert('库存明细已变化，请重新打开核对');return null;
     }
     if(!rollIds.length){alert('没有可出货的在库疋（可能已全部出货）');return null;}
@@ -11624,12 +11625,12 @@ function openMultiColorSheet(){
       colorWrap.style.display='block';
       var hdr=document.createElement('div');
       hdr.style.cssText='font-size:9px;font-weight:700;color:#7C3AED;letter-spacing:1px;margin-bottom:8px';
-      hdr.textContent='默认全选在库疋，展开颜色可单独选择。现货采购数量仅供核对，需先入库。';
+      hdr.textContent='默认全选在库疋，按入库批次勾选，展开后可单独选择。现货采购数量仅供核对，需先入库。';
       colorWrap.appendChild(hdr);
       var groups=new Map();
       rolls.filter(r=>r.ordId===ordId&&r.status==='in'&&!r.outId).forEach(r=>{
-        if(!groups.has(mcColorKey(r)))groups.set(mcColorKey(r),[]);
-        groups.get(mcColorKey(r)).push(r);
+        if(!groups.has(mcBatchKey(r)))groups.set(mcBatchKey(r),[]);
+        groups.get(mcBatchKey(r)).push(r);
       });
       if(!groups.size){
         hdr.textContent='本单暂无在库疋。已入库的请核对是否已出货，未入库的可一次登记多个颜色。';
@@ -11642,14 +11643,15 @@ function openMultiColorSheet(){
       summary.style.cssText='display:block;padding:10px;background:#eff6ff;color:#16488a';
       function update(){
         var list=selection(o);
-        summary.textContent='本次出货　'+new Set(list.map(mcColorKey)).size+' 色 / '+list.length+' 疋 / '+list.reduce((n,r)=>n+mcQty(o,r),0).toFixed(2)+' '+mcUnit(o);
+        summary.textContent='本次出货　'+new Set(list.map(mcColorKey)).size+' 色 / '+new Set(list.map(mcBatchKey)).size+' 批 / '+list.length+' 疋 / '+list.reduce((n,r)=>n+mcQty(o,r),0).toFixed(2)+' '+mcUnit(o);
       }
+      const receipts=new Map((DB.fgins||[]).map(i=>[i.id,i.no]));
       groups.forEach(items=>{
         const name=items[0].colorNm;
         var row=document.createElement('div'),box=document.createElement('input'),label=document.createElement('label'),sum=document.createElement('b');
         row.style.cssText='padding:9px;border-top:1px solid #ddd6fe';sum.style.cssText='float:right;color:#16488a';
         box.type='checkbox';box.className='mc-clr-cb';box.style.width='auto';
-        label.append(box,' '+(name||'未标颜色')+' '+(items[0].colorCode||''));
+        label.append(box,' '+(name||'未标颜色')+' '+(items[0].colorCode||'')+' · 缸号 '+(items[0].vatNo||'未填')+' · '+(receipts.get(items[0].inId)||'未找到入库单'));
         row.append(sum,label);
         var details=document.createElement('details');
         details.innerHTML='<summary style="cursor:pointer;color:#2563eb">逐疋选择</summary>';
@@ -11704,7 +11706,7 @@ function printMultiColorSheet(o,noOverride,list,date,unitPr){
       if(!list.length)return alert('请先入库并勾选要出货的疋');
       var shNo=noOverride||'预览 · 未出库',groups=new Map(),totalKG=0,totalAmt=0,totalRolls=list.length;
       list.forEach(r=>{
-        var key=mcColorKey(r);
+        var key=mcBatchKey(r);
         if(!groups.has(key))groups.set(key,[]);
         groups.get(key).push(r);
       });
@@ -11715,14 +11717,18 @@ function printMultiColorSheet(o,noOverride,list,date,unitPr){
         var kg=items.reduce((n,r)=>n+mcQty(o,r),0),amt=kg*price;
         totalKG+=kg;totalAmt+=amt;
         for(var i=0;i<items.length;i+=8){
-          rows.push({clrNm:clrNm,code:items[0].colorCode,rollKGs:items.slice(i,i+8).map(r=>mcQty(o,r)),kg,amt,price,offset:i,last:i+8>=items.length});
+          rows.push({vat:items[0].vatNo,clrNm:clrNm,code:items[0].colorCode,rollKGs:items.slice(i,i+8).map(r=>mcQty(o,r)),kg,amt,price,offset:i,last:i+8>=items.length});
         }
       });
       var trs=rows.map(function(r){
         var cells='';
-        for(var i=0;i<8;i++)cells+='<td>'+(r.rollKGs[i]?r.rollKGs[i].toFixed(2):'')+'</td>';
-        return '<tr><td>'+esc([r.code,r.clrNm,r.offset?'续 '+(r.offset+1)+' 起':''].filter(Boolean).join(' '))+'</td>'+cells+
-          '<td>'+(r.last?r.kg.toFixed(2):'续下行')+'</td><td>'+(unitPr&&r.last?r.price:'—')+'</td><td>'+(unitPr&&r.last?r.amt.toFixed(2):'—')+'</td></tr>';
+        for(var i=0;i<8;i++){
+          const value=r.rollKGs[i]?String(Number(r.rollKGs[i].toFixed(2))):'';
+          const size=Math.min(11,(unitPr?54:76)/Math.max(1,value.length));
+          cells+='<td style="white-space:nowrap;font-size:'+size+'px">'+value+'</td>';
+        }
+        return '<tr><td>'+esc([r.code,r.clrNm,r.offset?'续 '+(r.offset+1)+' 起':''].filter(Boolean).join(' '))+'</td><td>'+esc(String(r.vat||'—'))+'</td>'+cells+
+          '<td>'+(r.last?r.kg.toFixed(2):'续下行')+'</td>'+(unitPr?'<td>'+(r.last?r.price:'—')+'</td><td>'+(r.last?r.amt.toFixed(2):'—')+'</td>':'')+'</tr>';
       }).join('');
       var html='<!DOCTYPE html><html><head><meta charset="UTF-8"><title>送货单 '+esc(shNo)+'</title>'
         +'<style>td{border:1px solid #666;padding:5px 1px;text-align:center;overflow-wrap:anywhere}tr{break-inside:avoid}body{font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;margin:0;padding:8mm 10mm;font-size:11px}'
@@ -11756,14 +11762,8 @@ function printMultiColorSheet(o,noOverride,list,date,unitPr){
         // 明细表
         +'<table style="width:100%;border-collapse:collapse;margin-bottom:8px;table-layout:fixed">'
         +'<thead><tr style="background:#f1f1f1">'
-        +'<th style="border:1px solid #666;padding:6px;font-size:12px;width:120px">品名/颜色</th>'
-        +'<th style="border:1px solid #666;padding:6px;font-size:12px">1</th><th style="border:1px solid #666;padding:6px;font-size:12px">2</th>'
-        +'<th style="border:1px solid #666;padding:6px;font-size:12px">3</th><th style="border:1px solid #666;padding:6px;font-size:12px">4</th>'
-        +'<th style="border:1px solid #666;padding:6px;font-size:12px">5</th><th style="border:1px solid #666;padding:6px;font-size:12px">6</th>'
-        +'<th style="border:1px solid #666;padding:6px;font-size:12px">7</th><th style="border:1px solid #666;padding:6px;font-size:12px">8</th>'
-        +'<th style="border:1px solid #666;padding:6px;font-size:12px;width:75px">数量('+mcUnit(o)+')</th>'
-        +'<th style="border:1px solid #666;padding:6px;font-size:12px;width:60px">单价</th>'
-        +'<th style="border:1px solid #666;padding:6px;font-size:12px;width:85px">金额</th>'
+        +[['品名/颜色',16],['缸号',11],...[1,2,3,4,5,6,7,8].map(n=>[n,0]),['数量('+mcUnit(o)+')',11],...(unitPr?[['单价',8],['金额',10]]:[])]
+          .map(([title,width])=>'<th style="border:1px solid #666;padding:6px 1px;font-size:12px;'+(width?'width:'+width+'%':'')+'">'+title+'</th>').join('')
         +'</tr></thead><tbody>'+trs+'</tbody></table>'
         // 合计黑底栏
         +'<div style="background:#333;color:#fff;display:flex;justify-content:space-around;padding:10px 15px;font-weight:700;font-size:15px;border-radius:4px;margin-bottom:10px">'
@@ -19333,7 +19333,7 @@ function printFGOut(outId){
   if(!rolls.length)return alert('未找到出货匹数据');
 
   var o=(DB.orders||[]).find(function(x){return x.id===out.ordId;})||{};
-  if(out.rm==='多色合并送货单'&&!arOutIsVoided(out)&&o.id&&rolls.every(r=>+r.kg>0))return printMultiColorSheet(o,out.no,rolls,out.date,false);
+  if(out.rm==='多色合并送货单'&&!arOutIsVoided(out)&&o.id&&rolls.every(r=>mcQty(o,r)>0))return printMultiColorSheet(o,out.no,rolls,out.date,false);
   var totKG=rolls.reduce(function(s,r){return s+(parseFloat(r.kg)||0);},0);
   var totM=rolls.reduce(function(s,r){return s+(parseFloat(r.m)||0);},0);
   var hasKG=totKG>0, hasM=totM>0;

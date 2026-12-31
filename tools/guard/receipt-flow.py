@@ -74,6 +74,23 @@ with sync_playwright() as pw:
     p=fresh()
     e=p.evaluate
     e("""()=>{let o=DB.orders[0];o.prUnit='元/M';o.unitPr='10';
+       o.colors=[{nm:'浅皮粉',code:'C136'}];DB.orders=[o];
+       DB.fgins=[{id:'a',no:'IN01'},{id:'b',no:'IN02'}];
+       saveFgRolls([107,108,116,94,109,55].map((m,i)=>({id:'r'+i,m,kg:0,ordId:o.id,colorNm:'浅皮粉',colorCode:'C136',vatNo:i===5?'1092':'1091',inId:i<3?'a':'b',status:'in'})));openMultiColorSheet()}""")
+    p.select_option('#mc-ord','order-A')
+    assert p.locator('.mc-clr-cb').count()==3
+    p.locator('.mc-clr-cb').last.uncheck()
+    p.get_by_text('仅预览',exact=False).last.click()
+    assert e('!DB.fgouts.length')
+    p.locator('#ov .mf .bp').last.click()
+    e('printFGOut(DB.fgouts[0].id)')
+    assert e("""_prints.length===3&&_prints.every(html=>{
+      const rows=new DOMParser().parseFromString(html,'text/html').querySelectorAll('tbody tr');
+      return rows.length===2&&[...rows].every(r=>r.cells[1].textContent==='1091')&&rows[0].textContent.endsWith('331.00')&&rows[1].textContent.endsWith('203.00')&&html.includes('534.00 米')
+    })&&DB.fgouts.length===1&&DB.fgouts[0].rollIds.length===5"""),(dialogs,errors)
+    print('PASS receipt batch and vat split, preview, shipment and meter reprint')
+    p.close();dialogs.clear();p=fresh();e=p.evaluate
+    e("""()=>{let o=DB.orders[0];o.prUnit='元/M';o.unitPr='10';
        o.colors=[{nm:'大红',code:'C63'},{nm:'大红',code:'C28',extraPr:'2'},{nm:'浅皮粉',code:'C136'},{nm:'浅皮粉',code:'C136'}];
        DB.orders=[o];DB.spots=[{ordId:o.id,unit:'米',colors:[{nm:'大红',code:'C63',actQty:324},{nm:'大红',code:'C28',actQty:746},{nm:'浅皮粉',code:'C136',actQty:534}]}];openMultiColorIn()}""")
     p.select_option('#mci-ord','order-A')

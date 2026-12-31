@@ -52,6 +52,41 @@ with sync_playwright() as pw:
     note('browser',browser.version)
     p=fresh()
     e=p.evaluate
+    e("""()=>{DB.orders[0].unitPr='40'; DB.orders[0].prUnit='KG';
+      const base={date:'2026-08-09',custNm:'模拟客户',rollIds:[]};
+      DB.fgouts=[{...base,id:'qa',no:'DH001',isQuick:true,ordNo:'—',prUnit:'kg',unitPr:'50',pcsData:[{kg:2.5,meter:80}],feeAmt:'10.25'},
+        {...base,id:'bulk',no:'DH002',ordNo:DB.orders[0].no,totalKG:10,feeNm:'小缸费',feeAmt:'100.30'}];
+      DB.arecs=[];window.verifyPwd=cb=>cb();pgARec();openARecModal()}""")
+    def pull():
+        p.select_option('#ar-cust','模拟客户');p.fill('#ar-month','2026-08')
+        p.get_by_text('拉取未对账出货记录',exact=False).last.click()
+    pull()
+    assert '635.55' in p.inner_text('#ar-overview'),p.inner_text('#ar-overview')
+    for cb in p.locator('.ar-out-cb:not(.ar-ret-cb)').all():cb.check()
+    assert '635.55' in p.inner_text('#ar-calc-balance')
+    e("DB.arecs=[{id:'old',no:'old',custNm:'模拟客户',month:'2026-07',monthTo:'2026-09',outIds:['qa']}]")
+    p.get_by_text('按开发组 / 大货组拆分',exact=True).click()
+    assert e('DB.arecs.length===1') and '无法重复' in dialogs[-1],dialogs
+    p.locator('#ov .mf .bp').last.click()
+    assert '无法重复' in dialogs[-1]
+    pull()
+    assert p.locator('.ar-team').count()==1
+    e("DB.arecs=[]")
+    pull()
+    for cb in p.locator('.ar-out-cb:not(.ar-ret-cb)').all():cb.check()
+    p.get_by_text('按开发组 / 大货组拆分',exact=True).click()
+    assert e("Object.fromEntries(DB.arecs.map(r=>[r.splitKey,Number(r.balanceAmt)]))")=={'开发组':135.25,'大货组':500.3},(dialogs,errors)
+    e('DB.arecs.forEach(r=>printARec(r.id))')
+    assert e("_prints.some(x=>x.includes('开发组')&&x.includes('附加费¥10.25')&&x.includes('135.25'))&&_prints.some(x=>x.includes('小缸费¥100.30')&&x.includes('500.30'))"),errors
+    e('openARecModal()')
+    pull()
+    assert '待对账 0 笔' in p.inner_text('#ar-overview') and not p.locator('.ar-team').count()
+    assert not errors,errors
+    print('PASS AR overview, stale and cross-month duplicates, team split, KG and fee print')
+    p.close()
+    dialogs.clear()
+    p=fresh()
+    e=p.evaluate
     e("""()=>{let o=DB.orders[0];o.colors=Array.from({length:8},(_,i)=>({nm:'颜色'+i,extraPr:i===0?'2':'0'}));DB.orders=[o];DB.spots=[{ordId:o.id,colors:[{nm:'颜色0',actQty:40}]}];openMultiColorSheet()}""")
     p.select_option('#mc-ord','order-A')
     p.get_by_text('去多色合并入库',exact=True).click()

@@ -431,7 +431,7 @@ test('报价单 HTML 快照一致', function () {
 
 // ── 对账单 ──
 test('对账单 HTML 快照一致', function () {
-  var fnCode = extractFn('printARec');
+  var fnCode = extractFn('arGroupLabel') + '\n' + extractFn('printARec');
   var mockDB = buildMockDB();
   var extra = "printARec('ar1');";
   var html = capturePrintHTML('printARec', fnCode, mockDB, extra);

@@ -12162,7 +12162,7 @@ function pgARec(){
         tds.push(td);tr.appendChild(td);
       }
       mkARTd(esc(r.no||''),'font-weight:700;color:var(--p);font-family:monospace;font-size:11px');
-      mkARTd('<strong>'+esc(r.custNm||'')+'</strong>','');
+      mkARTd('<strong>'+esc((r.custNm||'')+arGroupLabel(r))+'</strong>','');
       mkARTd(esc(r.month||'')+(r.monthTo&&r.monthTo!==r.month?' 至 '+esc(r.monthTo):''),'font-size:11px;color:var(--t2)');
       mkARTd(esc(r.payType||''),'font-size:11px;color:var(--t2)');
       mkARTd(esc(r.dueDate||'—'),dueDateStyle+';font-size:11px');
@@ -12360,7 +12360,7 @@ function exportARecExcel(id){
         kg:qInfo.kg,m:qInfo.m,
         unitPr:qInfo.unitPr,prUnit:qInfo.prUnit,amt:qInfo.amt,
         no:(out.no||'').replace(/^[A-Z]+/,''),custNo:out.custNo||out.custOrdNo||'',
-        rm:out.feeNm&&qFeeAmt?(out.feeNm+'¥'+qFeeAmt.toFixed(0)):(out.rm||'')});
+        rm:qFeeAmt?((String(out.feeNm||'').trim()||'附加费')+'¥'+qFeeAmt.toFixed(2)):(out.rm||'')});
       return;
     }
     var kg=oRolls.reduce(function(s,x){return s+(parseFloat(x.kg)||0);},0);
@@ -12378,10 +12378,10 @@ function exportARecExcel(id){
     var feeAmt=parseFloat(out.feeAmt)||0;
     if(feeAmt)totalFee+=feeAmt;
     outDataList.push({date:out.date||'',fab:ord.fab||'',clr:clrNms,pcs:oRolls.length,
-      kg:kgBill,m:mBill,
+      kg:oRolls.length?kgBill:bill.kg,m:oRolls.length?mBill:bill.m,
       unitPr:unitPr,prUnit:(_byM?'米':'KG'),amt:parseFloat(amt.toFixed(2)),
       no:(out.no||'').replace(/^[A-Z]+/,''),custNo:out.custOrdNo||ord.custNo||'',
-      rm:out.feeNm&&feeAmt?(out.feeNm+'¥'+feeAmt.toFixed(0)):''});
+      rm:feeAmt?((String(out.feeNm||'').trim()||'附加费')+'¥'+feeAmt.toFixed(2)):''});
   });
   var returnDataList=getARecReturnRows(r,fgoutsDB,orders,rolls);
   var returnTotal=returnDataList.reduce(function(s,d){return s+(parseFloat(d.amt)||0);},0);
@@ -12449,7 +12449,7 @@ function exportARecExcel(id){
   }
 
   // ── 行2：致客户（A-C）| 月份（D-E）| 付款方式（F-G）| 到期日（H-J）──
-  var r2=ws.addRow(['致：'+(r.custNm||''),'','','对账月份：'+(r.month||'')+(r.monthTo&&r.monthTo!==r.month?' 至 '+r.monthTo:''),'','付款方式：'+(r.payType||''),'','到期日：'+(r.dueDate||''),'','']);
+  var r2=ws.addRow(['致：'+(r.custNm||'')+arGroupLabel(r),'','','对账月份：'+(r.month||'')+(r.monthTo&&r.monthTo!==r.month?' 至 '+r.monthTo:''),'','付款方式：'+(r.payType||''),'','到期日：'+(r.dueDate||''),'','']);
   r2.height=22;
   for(var _gi=1;_gi<=10;_gi++){r2.getCell(_gi).fill=F_TITLEBAR;r2.getCell(_gi).font={name:FN,size:10};r2.getCell(_gi).border={};}
   sc(r2.getCell(1),F_TITLEBAR,{bold:true,size:11,color:{argb:DARK}},{horizontal:'left'},null);
@@ -12467,7 +12467,7 @@ function exportARecExcel(id){
   }
 
   // ── 行4：列标题 ──
-  var hdr=['出货日期','布类规格','颜色','匹数','数量(KG)','单价(元/KG)','金额(元)','我方出货单号','客户订单号','备注'];
+  var hdr=['出货日期','布类规格','颜色','匹数','计费数量','单价(元)','金额(元)','我方出货单号','客户订单号','备注'];
   var r3=ws.addRow(hdr);
   r3.height=24;
   r3.eachCell(function(cell){sc(cell,F_HDR,{bold:true,size:10,color:{argb:WHITE}},{horizontal:'center'},BD_HDR);});
@@ -12475,12 +12475,12 @@ function exportARecExcel(id){
   // ── 数据行（白底 + 极淡斑马，无彩色）──
   outDataList.forEach(function(d,i){
     var bg=i%2===0?F_WHITE:F_STRIPE;
-    var dr=ws.addRow([d.date,d.fab,d.clr,d.pcs,d.kg,d.unitPr,d.amt,d.no,d.custNo,d.rm]);
+    var dr=ws.addRow([d.date,d.fab,d.clr,d.pcs,d.prUnit==='米'?d.m:d.kg,d.unitPr,d.amt,d.no,d.custNo,d.rm]);
     dr.height=22;
     [1,2,3,8,9].forEach(function(c){sc(dr.getCell(c),bg,{size:10},{horizontal:'left'});});
     sc(dr.getCell(10),bg,{size:9,color:{argb:GRAY}},{horizontal:'left',wrapText:true});
     sc(dr.getCell(4),bg,{size:10},{horizontal:'center'});
-    sc(dr.getCell(5),bg,{size:10},{horizontal:'right'},'','#,##0.0');
+    sc(dr.getCell(5),bg,{size:10},{horizontal:'right'},'',d.prUnit==='米'?'#,##0.0#" 米"':'#,##0.0#" KG"');
     sc(dr.getCell(6),bg,{size:10,color:{argb:BLUE}},{horizontal:'right'},BD_LIGHT,'#,##0.00');
     sc(dr.getCell(7),bg,{bold:true,size:10,color:{argb:BLUE}},{horizontal:'right'},BD_LIGHT,'#,##0.00');
   });
@@ -12502,6 +12502,11 @@ function exportARecExcel(id){
   sc(stRow.getCell(7),F_SUBTOTAL,{bold:true,size:10,color:{argb:DARK}},{horizontal:'right'},BD_LIGHT);
   sc(stRow.getCell(9),F_SUBTOTAL,{bold:true,size:11,color:{argb:BLUE}},{horizontal:'right'},BD_LIGHT,'#,##0.00');
   ws.mergeCells('G'+stRow.number+':H'+stRow.number);
+  if(totalFee){
+    var feeRow=ws.addRow(['','','','','','','出货附加费','',arMoney(totalFee),'']);
+    ws.mergeCells('G'+feeRow.number+':H'+feeRow.number);
+    feeRow.getCell(9).numFmt='#,##0.00';
+  }
 
   // 调整项（纯文字，无彩底）
   (r.adjustments||[]).forEach(function(a){
@@ -12585,7 +12590,7 @@ function exportARecExcel(id){
       ws.mergeCells('A1:K1');
     }catch(e){console.warn('Excel 作废首行注入失败',e);}
   }
-  var fname=(_isVoidedX?'[作废]':'')+'对账单_'+(r.custNm||'')+'_'+(r.month||displayNo)+'.xlsx';
+  var fname=(_isVoidedX?'[作废]':'')+'对账单_'+(r.custNm||'')+arGroupLabel(r)+'_'+(r.month||displayNo)+'_'+displayNo+'.xlsx';
   wb.xlsx.writeBuffer().then(function(buf){
     var blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
     var url=URL.createObjectURL(blob);
@@ -12634,10 +12639,10 @@ function printARec(id){
       if(qInfo.m>0)hasMeter=true;
       var qNoClean=(out.no||'').replace(/^[A-Z]+/,'');
       var qRm=[];
-      if(qFeeNm&&qFeeAmt){
+      if(qFeeAmt){
         totalFee+=qFeeAmt;
         feeDetails.push(qNoClean);
-        qRm.push(qFeeNm+'¥'+qFeeAmt.toFixed(0));
+        qRm.push((qFeeNm.trim()||'附加费')+'¥'+qFeeAmt.toFixed(2));
       }
       if(out.rm)qRm.push(out.rm);
       outDataList.push({
@@ -12677,10 +12682,10 @@ function printARec(id){
     var feeAmt=parseFloat(out.feeAmt)||0;
     var noClean=(out.no||'').replace(/^[A-Z]+/,'');// 去前缀纯数字
     var rm=[];
-    if(feeNm&&feeAmt){
+    if(feeAmt){
       totalFee+=feeAmt;
       feeDetails.push(noClean);
-      rm.push(feeNm+'¥'+feeAmt.toFixed(0));
+      rm.push((feeNm.trim()||'附加费')+'¥'+feeAmt.toFixed(2));
     }
     outDataList.push({
       date:out.date||'',no:noClean,fab:ord.fab||'',clr:clrNms,
@@ -12790,7 +12795,7 @@ function printARec(id){
     +'<div style="text-align:center;font-size:15px;font-weight:800;letter-spacing:6px;padding:4px 0;border-top:2px solid #222;border-bottom:2px solid #222;margin:4px 0">对 账 单</div>'
     +'<div style="display:grid;grid-template-columns:1fr 1fr;margin-bottom:5px">'
     +'<div>'
-    +'<div style="display:flex;gap:5px;padding:2px 0;border-bottom:.5px solid #efefef;font-size:11px"><span style="color:#666;min-width:60px">致：</span><span style="font-weight:700">'+esc(r.custNm||'')+'</span></div>'
+    +'<div style="display:flex;gap:5px;padding:2px 0;border-bottom:.5px solid #efefef;font-size:11px"><span style="color:#666;min-width:60px">致：</span><span style="font-weight:700">'+esc((r.custNm||'')+arGroupLabel(r))+'</span></div>'
     +'<div style="display:flex;gap:5px;padding:2px 0;border-bottom:.5px solid #efefef;font-size:11px"><span style="color:#666;min-width:60px">对账月份：</span><span style="font-weight:600">'+esc(r.month||'')+(r.monthTo&&r.monthTo!==r.month?' 至 '+esc(r.monthTo):'')+'</span></div>'
     +'</div><div>'
     +'<div style="display:flex;gap:5px;padding:2px 0;border-bottom:.5px solid #efefef;font-size:11px"><span style="color:#666;min-width:60px">付款方式：</span><span style="font-weight:600">'+esc(r.payType||'')+'</span></div>'
@@ -13022,7 +13027,34 @@ function arRateDialog(out,options,balance,apply){
   d.onclose=()=>d.remove();document.body.append(d);reset();d.showModal();
 }
 // 新建/编辑应收对账单
+function arGroupLabel(r){
+  return r.splitBy==='team'&&r.splitKey?' · '+r.splitKey:'';
+}
 function openARecModal(id){
+  function owner(o){
+    return (DB.arecs||[]).find(x=>x.status!=='voided'&&(!rec||x.id!==rec.id)&&
+      ((x.outIds||[]).includes(o.id)||(o.arecId&&o.arecId===x.id)));
+  }
+  function selectedTeams(){
+    return Object.fromEntries(Array.from(document.querySelectorAll('.ar-out-cb:checked:not(.ar-ret-cb)'),c=>[c.value,c.closest('tr').querySelector('.ar-team').value]));
+  }
+  function checkSelection(ids,name,start,end){
+    for(const id of ids){
+      const o=(DB.fgouts||[]).find(x=>x.id===id);
+      const month=String(o?.date||'').slice(0,7);
+      if(!o||arOutIsVoided(o)||o.custNm!==name||month<start||month>end){
+        alert('客户、月份或送货单已变化，请重新拉取核对');return false;
+      }
+      const linked=owner(o);
+      if(linked){alert('送货单 '+o.no+' 已关联对账单 '+linked.no+'，无法重复对账，请重新拉取');return false;}
+      const bill=outBillAmount(o,(DB.orders||[]).find(x=>x.no===o.ordNo));
+      const cb=Array.from(document.querySelectorAll('.ar-out-cb:not(.ar-ret-cb)')).find(c=>c.value===id);
+      if(!cb||cb.dataset.amt!==bill.amt.toFixed(2)||cb.dataset.fee!==(parseFloat(o.feeAmt)||0).toFixed(2)){
+        alert('送货单 '+o.no+' 金额已变化，请重新拉取核对');return false;
+      }
+    }
+    return true;
+  }
   var rec=id?(DB.arecs||[]).find(function(x){return x.id===id;}):null;
   var isNew=!rec;
   var custs=DB.custs||[];
@@ -13157,17 +13189,47 @@ function openARecModal(id){
     var outInfo=document.createElement('div');outInfo.style.cssText='padding:10px 12px;background:var(--b3);border-radius:6px;font-size:11px;color:var(--t2);text-align:center';
     outInfo.textContent='选择客户和月份后，点击「拉取出货记录」';
     outWrap.appendChild(outInfo);
-    body.appendChild(outWrap);
+    const overview=document.createElement('div');
+    overview.id='ar-overview';
+    overview.style.cssText='background:#eff6ff;color:#164383;padding:10px 14px;border-radius:7px;line-height:1.9;font-size:12px';
+    body.append(overview,outWrap);
+    function showOverview(reset){
+      if(reset){outWrap.replaceChildren(outInfo);recalcBalance();}
+      const name=custSel.value,start=monthInp.value,end=monthToInp.value||start;
+      overview.hidden=!name||!start;
+      if(overview.hidden)return;
+      const active=(DB.arecs||[]).filter(x=>x.status!=='voided'&&x.custNm===name);
+      const docs=active.filter(x=>x.month<=end&&(x.monthTo||x.month)>=start);
+      const rows=(DB.fgouts||[]).filter(o=>o.custNm===name&&!arOutIsVoided(o)&&o.date?.slice(0,7)>=start&&o.date.slice(0,7)<=end);
+      const linked=new Set(active.flatMap(x=>x.outIds||[]));
+      const done=rows.filter(o=>linked.has(o.id)||active.some(x=>x.id===o.arecId));
+      const pending=rows.filter(o=>!done.includes(o));
+      function stats(list){
+        const t=arecComputeTotals({outIds:list.map(o=>o.id)});
+        return list.length+' 笔　¥'+(t.goods+t.fee).toFixed(2);
+      }
+      overview.innerHTML='<b>对账概况　'+start+(start===end?'':' 至 '+end)+'</b>　已有 '+docs.length+' 张有效对账单'+
+        '<div>出货 '+stats(rows)+'　｜　已对账 '+stats(done)+'　｜　<b style="color:#b45309">待对账 '+stats(pending)+'</b></div>'+
+        '<div>按送货日期统计，含出货附加费 ¥'+rows.reduce((n,o)=>n+(parseFloat(o.feeAmt)||0),0).toFixed(2)+'，未扣退货、调价或收款。</div>';
+      docs.forEach(x=>{
+        const line=document.createElement('div');
+        line.textContent=x.no+arGroupLabel(x)+'　'+x.month+(x.monthTo&&x.monthTo!==x.month?' 至 '+x.monthTo:'')+'　整单应收 ¥'+arecComputeTotals(x).billable.toFixed(2);
+        overview.append(line);
+      });
+    }
+    custSel.addEventListener('change',()=>showOverview(true));
+    [monthInp,monthToInp].forEach(el=>el.addEventListener('input',()=>showOverview(true)));
+    showOverview(false);
 
     // 拉取按钮
     var fetchBtn=mkBtn('&#128229; 拉取未对账出货记录','btn bp',function(){
       var cNm=custSel.value;var mVal=monthInp.value;var mValTo=monthToInp.value||mVal;
       if(!cNm||!mVal)return alert('请先选择客户和对账月份');
-      var curRecId=rec?rec.id:null;
+      showOverview(false);fgouts=DB.fgouts||[];orders=DB.orders||[];rolls=fgRolls();
       var savedOutIds=(rec&&rec.outIds)||[];
       var matched=fgouts.filter(function(o){
         if(arOutIsVoided(o))return false;
-        if(o.arecId&&o.arecId!==curRecId)return false;
+        if(owner(o))return false;
         if((o.custNm||'')!==cNm)return false;
         var outYM=(o.date||'').slice(0,7);
         // 在起止月份范围内
@@ -13202,12 +13264,7 @@ function openARecModal(id){
 
       var tbl=document.createElement('table');tbl.style.cssText='width:100%;border-collapse:collapse;font-size:11px';
       var thead=document.createElement('thead');
-      // 判断本批出货是否为米计价（取第一条出货的订单prUnit）
-      var _firstOrd=orders.find(function(x){return matched.length&&x.no===matched[0].ordNo;})||{};
-      var _byMHeader=matched.length&&matched[0].isQuick
-        ?quickOutByMeter(matched[0])
-        :((String(_firstOrd.prUnit||'').toUpperCase().indexOf('M')>=0)||(String(_firstOrd.prUnit||'').indexOf('米')>=0));
-      var _qtyLabel=_byMHeader?'米数':'KG';
+      var _qtyLabel='计费数量';
       thead.innerHTML='<tr style="background:#EFF6FF;border-bottom:2px solid #1e3a8a">'
         +'<th style="padding:5px 8px;width:28px"><input type="checkbox" checked id="ar-all-cb2"></th>'
         +'<th style="padding:5px 8px;text-align:left;color:#1e3a8a;font-size:10px">送货单号</th>'
@@ -13283,12 +13340,16 @@ function openARecModal(id){
         var cb=document.createElement('input');cb.type='checkbox';cb.className='ar-out-cb';cb.value=o.id;
         // 新建默认勾选；编辑模式下，只勾选之前保存的那些
         cb.defaultChecked=!!rec&&savedOutIds.indexOf(o.id)>=0;
+        const exactBill=outBillAmount(o,ord,rolls);
+        const diffNote=amt.toFixed(2)!==exactBill.amt.toFixed(2)?'<div>按出货明细计费，请核对单价及精度</div>':'';
+        amt=exactBill.amt;
         cb.dataset.kg=kg.toFixed(1);cb.dataset.amt=amt.toFixed(2);cb.dataset.fee=feeAmt.toFixed(2);
         cb.onchange=calcTotal;
         var cbTd=document.createElement('td');cbTd.style.cssText='padding:5px 8px;text-align:center';cbTd.appendChild(cb);
         tr.appendChild(cbTd);
         // 数量列：米计价显示米数，KG计价显示KG
         var _qtyDisp=byM?(mTot>0?mTot.toFixed(1):'—'):kg.toFixed(1);
+        _qtyDisp+=(byM?' 米':' KG');
         var _unitDisp=unitPr?(unitPr+'/'+(o.isQuick?(byM?'米':'KG'):(ord.prUnit||'KG'))):'—';
         // 遗留标签
         var _legacyTag=o._isLegacy
@@ -13304,8 +13365,14 @@ function openARecModal(id){
           '<td style="padding:5px 8px;font-size:10px">'+esc(clrNms||'—')+'</td>'+
           '<td style="padding:5px 8px;text-align:center;font-size:10px;font-weight:600">'+_qtyDisp+'</td>'+
           '<td style="padding:5px 8px;text-align:center;font-size:10px;color:#555">'+_unitDisp+'</td>'+
-          '<td style="padding:5px 8px;text-align:right;font-size:10px;font-weight:600;color:#1e3a8a">'+(amt?'¥'+amt.toFixed(2):'手填')+feeTag+'</td>'+
+          '<td style="padding:5px 8px;text-align:right;font-size:10px;font-weight:600;color:#1e3a8a">'+(amt?'¥'+amt.toFixed(2):'手填')+feeTag+diffNote+'</td>'+
           '<td style="padding:5px 8px;font-size:10px;color:var(--t2)">'+esc(o.date||'')+'</td>';
+        const team=document.createElement('select');
+        team.className='ar-team';team.title='对账分组，可按实际业务修改';
+        team.style.cssText='display:block;width:82px;font-size:11px;margin-top:4px';
+        for(const key of ['开发组','大货组'])team.add(new Option(key,key));
+        team.value=rec?.teams?.[o.id]||(rec?.splitBy==='team'&&savedOutIds.includes(o.id)?rec.splitKey:(o.isQuick||!o.ordNo||o.ordNo==='—'?'开发组':'大货组'));
+        tr.cells[2].append(team);
         tbody.appendChild(tr);
         // ── 退货/扣损红字冲销行 ──
         var retRecs=(retForMatched||{})[o.id];
@@ -13393,12 +13460,13 @@ function openARecModal(id){
       var splitBar=document.createElement('div');
       splitBar.style.cssText='margin-top:10px;padding:10px 14px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:6px';
       splitBar.innerHTML='<div style="font-size:11px;font-weight:700;color:#0369A1;margin-bottom:6px">🔀 批量拆分生成对账单（推荐同月多订单时使用）</div>'
-        +'<div style="font-size:10px;color:#475569;margin-bottom:8px">适用场景：客户按 PO 单独结账 / 多业务员各自提成 / 不同布类财务分账。<b>拆分生成的对账单不含扣减/附加/收款，需事后单独补录。</b></div>';
+        +'<div style="font-size:10px;color:#475569;margin-bottom:8px">适用场景：客户按 PO 单独结账 / 多业务员各自提成 / 不同布类财务分账。<b>无订单默认开发组，有订单默认大货组，请逐笔核对，可改组。出货附加费和退货随原单拆分。</b></div>';
       var btnRow=document.createElement('div');
       btnRow.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
       function _doSplit(dim){
         if(Array.from(adjWrap.children).some(row=>row.rateData))return alert('存在调价，请先撤回再拆分');
-        var dimLabel={ordNo:'订单号',follower:'跟单员',fab:'布类'}[dim];
+        var teams=selectedTeams();
+        var dimLabel={team:'开发组 / 大货组',ordNo:'订单号',follower:'跟单员',fab:'布类'}[dim];
         var selectedOuts=Array.from(outWrap.querySelectorAll('.ar-out-cb:checked:not(.ar-ret-cb)')).map(function(c){
           return matched.find(function(o){return o.id===c.value;});
         }).filter(Boolean);
@@ -13409,13 +13477,17 @@ function openARecModal(id){
           if(hasPayments)return alert('当前对账单已有收款记录，不能自动拆分。请先撤销收款后再拆分。');
           if(hasAdjustments)return alert('当前对账单已有扣减/附加费，系统无法判断如何分摊。请先手工处理扣减/附加费后再拆分。');
         }
-        var groupsX={};
+        if(Array.from(document.querySelectorAll('.ar-adj-amt,.ar-pay-amt')).some(el=>Number(el.value)))return alert('请先核对手填调整或收款，不能自动分摊');
+        const ids=selectedOuts.map(o=>o.id);
+        if(!checkSelection(ids,cNm,mVal,mValTo))return;
+        var groupsX=Object.create(null);
         selectedOuts.forEach(function(o){
           var ord=orders.find(function(x){return x.no===o.ordNo;})||{};
           var key;
-          if(dim==='ordNo')key=o.ordNo||'(无订单号)';
+          if(dim==='team')key=teams[o.id];
+          else if(dim==='ordNo')key=o.ordNo||'(无订单号)';
           else if(dim==='follower')key=ord.follower||'(无跟单员)';
-          else if(dim==='fab')key=ord.fab||'(无布类)';
+          else if(dim==='fab')key=o.fab||ord.fab||'(无布类)';
           if(!groupsX[key])groupsX[key]={key:key,outs:[]};
           groupsX[key].outs.push(o);
         });
@@ -13425,16 +13497,21 @@ function openARecModal(id){
           return;
         }
         var summary='按【'+dimLabel+'】拆分将自动生成 '+keysX.length+' 张对账单：\n\n';
-        keysX.forEach(function(k){summary+='  · '+k+' — '+groupsX[k].outs.length+' 笔出货\n';});
+        keysX.forEach(function(k){
+          const outs=groupsX[k].outs;
+          const t=arecComputeTotals({outIds:outs.map(o=>o.id)});
+          summary+='  · '+k+' — '+outs.length+' 笔，货款 ¥'+t.goods.toFixed(2)+'，附加 ¥'+t.fee.toFixed(2)+'，退货 ¥'+t.returnTotal.toFixed(2)+'，应收 ¥'+t.billable.toFixed(2)+'\n';
+        });
         if(rec)summary+='\n当前合并单 '+(rec.no||'')+' 将作废留痕，不删除历史记录。';
-        summary+='\n\n⚠ 拆分生成的对账单只含货款，不含扣减/附加费/收款 — 需要后续单独打开各张补录。\n\n确认继续？';
+        summary+='\n\n请确认分组及费用，手填扣减、附加和收款需分单登记。\n\n确认继续？';
         if(!confirm(summary))return;
         verifyPwd(function(){
+          if(!checkSelection(ids,cNm,mVal,mValTo))return;
           // 修复：之前用错了 input id（ar-due / ar-pay-sel 不存在）导致拆分单的付款方式/到期日空白
           // 真实 id 是 ar-payType（隐藏 input，由客户档案自动带入）；到期日用 calcDueDate 算
           var payTypeEl=document.getElementById('ar-payType');
           var payTypeVal=(payTypeEl&&payTypeEl.value)||'月结30天';
-          var dueDate=calcDueDate(payTypeVal,mVal);
+          var dueDate=calcDueDate(payTypeVal,mValTo);
           var splitReceiptAccount={
             type:(document.getElementById('ar-acc-type')||{value:'company'}).value||'company',
             name:(document.getElementById('ar-acc-name')||{value:''}).value.trim(),
@@ -13463,42 +13540,16 @@ function openARecModal(id){
           keysX.forEach(function(k,idx){
             var grp=groupsX[k];
             var outIds=grp.outs.map(function(o){return o.id;});
-            var totalAmt=0,shipFeeTotal=0;
-            grp.outs.forEach(function(o){
-              if(o.isQuick){
-                var qInfo=calcQuickOutAmount(o);
-                totalAmt+=qInfo.amt;
-                shipFeeTotal+=parseFloat(o.feeAmt)||0;
-                return;
-              }
-              var ord=orders.find(function(x){return x.no===o.ordNo;})||{};
-              var oRolls=rollsX.filter(function(rr){return (o.rollIds||[]).indexOf(rr.id)>=0;});
-              var kg=oRolls.length>0?oRolls.reduce(function(s,rr){return s+(parseFloat(rr.kg)||0);},0):(parseFloat(o.totalKG)||parseFloat(o.totalKg)||parseFloat(o.kg)||0);
-              var mTot=oRolls.length>0?oRolls.reduce(function(s,rr){return s+(parseFloat(rr.m)||0);},0):(parseFloat((o.approxM||'').replace(/[^0-9.]/g,''))||0);
-              var unitPr=parseFloat(ord.unitPr)||0;
-              var byM=(String(ord.prUnit||'').toUpperCase().indexOf('M')>=0)||(String(ord.prUnit||'').indexOf('米')>=0);
-              var amt=0;
-              if(unitPr>0){
-                if(oRolls.length>0){
-                  amt=oRolls.reduce(function(s,rr){
-                    var clr=(ord.colors||[]).find(function(c){return c.nm===rr.colorNm;})||{};
-                    var extraPr=orderColorExtra(ord,clr.nm);
-                    var qty=byM?(parseFloat(rr.m)||0):(parseFloat(rr.kg)||0);
-                    return s+qty*(unitPr+extraPr);
-                  },0);
-                } else { amt=(byM?mTot:kg)*unitPr; }
-              }
-              totalAmt+=amt;
-              shipFeeTotal+=parseFloat(o.feeAmt)||0;
-            });
-            var balance=totalAmt+shipFeeTotal;
+            const t=arecComputeTotals({outIds});
+            const totalAmt=t.goods,shipFeeTotal=t.fee,balance=t.balance;
+            const retIds=(DB.fgreturns||[]).filter(r=>r.status!=='cancelled'&&outIds.includes(r.outId)).map(r=>r.id);
             var arNo='STM'+nowYear+String(maxNo+idx+1).padStart(3,'0');
             var arId='ar_'+Date.now()+'_'+idx;
             var data={
               id:arId,no:arNo,
-              custNm:cNm,month:mVal,payType:payTypeVal,dueDate:dueDate,
-              outIds:outIds,retIds:[],
-              totalAmt:String(totalAmt),shipFeeTotal:String(shipFeeTotal),returnTotal:'0',
+              custNm:cNm,month:mVal,monthTo:mValTo,payType:payTypeVal,dueDate:dueDate,
+              outIds:outIds,retIds:retIds,teams:Object.fromEntries(outIds.map(id=>[id,teams[id]])),
+              totalAmt:String(totalAmt),shipFeeTotal:String(shipFeeTotal),returnTotal:String(t.returnTotal),
               adjustments:[],deductTotal:'0',addTotal:'0',
               payments:[],paidTotal:'0',
               balanceAmt:String(balance),
@@ -13525,6 +13576,7 @@ function openARecModal(id){
           showToast('✓ 按【'+dimLabel+'】拆分生成 '+created.length+' 张对账单：'+created.join('、'),'success');
         });
       }
+      btnRow.appendChild(mkBtn('按开发组 / 大货组拆分','btn bsm bp',function(){_doSplit('team');}));
       btnRow.appendChild(mkBtn('📂 按订单号拆分','btn bsm bs',function(){_doSplit('ordNo');}));
       btnRow.appendChild(mkBtn('👤 按跟单员拆分','btn bsm bs',function(){_doSplit('follower');}));
       btnRow.appendChild(mkBtn('🎨 按布类拆分','btn bsm bs',function(){_doSplit('fab');}));
@@ -13706,6 +13758,9 @@ function openARecModal(id){
     document.querySelectorAll('.ar-out-cb:checked:not(.ar-ret-cb)').forEach(function(c){
       if(c.value)selOutIds.push(c.value);
     });
+    if(!checkSelection(selOutIds,custNm,month,monthTo))return;
+    const teams=selectedTeams(),teamKeys=[...new Set(Object.values(teams))];
+    if(teamKeys.length>1&&!confirm('同时选中了开发组和大货组。需要分开对账请取消并点击「按开发组 / 大货组拆分」。确认合并？'))return;
     var selectedOrderNos={};
     selOutIds.forEach(function(oid){
       var out=(DB.fgouts||[]).find(function(x){return x.id===oid;});
@@ -13724,7 +13779,7 @@ function openARecModal(id){
     //   3) 若有重叠（同一张送货单分到两张对账单）→ 报错阻止
     if(isNew){
       var existingActive=(DB.arecs||[]).filter(function(x){
-        return x.custNm===custNm && x.month===month && x.status!=='voided';
+        return x.custNm===custNm && x.month<=monthTo && (x.monthTo||x.month)>=month && x.status!=='voided';
       });
       if(existingActive.length){
         var conflictMap={};
@@ -13818,6 +13873,7 @@ function openARecModal(id){
       id:rec?rec.id:'ar_'+Date.now(),
       no:rec?rec.no:arecNo(),
       custNm:custNm,month:month,monthTo:monthTo,payType:payType,dueDate:dueDate,
+      teams:teams,splitBy:rec?.splitBy==='team'&&teamKeys.length!==1?'':rec?.splitBy||'',splitKey:rec?.splitBy==='team'?teamKeys[0]:rec?.splitKey||'',sourceArecId:rec?.sourceArecId||'',
       outIds:selOutIds,retIds:selRetIds,totalAmt:String(gross),shipFeeTotal:String(shipFeeTotal),returnTotal:String(returnTotal),
       adjustments:adjustments,deductTotal:String(deductTotal),addTotal:String(addTotal),
       payments:payments,paidTotal:String(paidTotal),

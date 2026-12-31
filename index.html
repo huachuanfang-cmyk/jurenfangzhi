@@ -17479,6 +17479,82 @@ function openFGOutFromGroup(k,grp){
 function isSurplusProduct(r){
   return !!(r&&String(r.id).startsWith('wrr_')&&String(r.inId).startsWith('wri_'));
 }
+function openRollCard(r,grp){
+  var o=DB.orders.find(x=>x.id===r.ordId)||{};
+  var c=(o.colors||[]).find(x=>x.nm===r.colorNm)||{};
+  var d=document.createElement('dialog');
+  d.style.cssText='margin:auto;width:min(900px,95vw);max-height:92vh;overflow:auto;border:none;border-radius:12px;padding:20px;color:#173353;background:white';
+  d.innerHTML=`<style>
+  .rollCard::backdrop{background:#152c4e77}
+  .rollCard label{display:flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap}
+  .rollCard input,.rollCard select{min-width:0;width:100%;padding:7px;border:1px solid #cbd8ea;border-radius:5px;font-size:14px}
+  .rollCard select{width:66px}
+  </style><header style="display:flex;justify-content:space-between;align-items:center"><b>单疋码卡</b><button class="btn bs">关闭</button></header>
+  <div style="display:flex;flex-wrap:wrap;gap:20px;margin:16px 0">
+  <div class="inputs" style="flex:1 1 370px;display:grid;grid-template-columns:1fr 1fr;gap:10px"></div>
+  <div style="flex:1 1 350px;min-width:0;background:#eef3fa;padding:16px;border-radius:8px">
+  <div style="display:flex;gap:10px;margin-bottom:12px"><label>纸宽<input type="number" value="80" min="25" max="300">mm</label><label>纸高<input type="number" value="50" min="20" max="300">mm</label></div>
+  <div class="paper" style="background:white;color:black;width:100%;overflow:hidden"></div></div></div>
+  <footer style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="margin-right:auto;font-size:12px">只修改本张码卡，不改库存。打印请选择同尺寸纸张、实际大小。</span><button class="btn bs">复制码卡</button><button class="btn bp">打印码卡</button></footer>`;
+  d.className='rollCard';
+  var box=d.querySelector('.inputs'),paper=d.querySelector('.paper'),size=d.querySelectorAll('input'),buttons=d.querySelectorAll('button');
+  var fields={},unit=document.createElement('select');
+  unit.add(new Option('cm','cm'));unit.add(new Option('英寸','英寸'));
+  unit.value=/^(cm|厘米|公分)$/i.test(o.widthUnit||'cm')?'cm':'英寸';
+  function field(key,name,value,suffix){
+    var l=document.createElement('label'),i=document.createElement('input');
+    l.append(name,i);if(suffix)l.append(suffix);
+    if(suffix){i.type='number';i.min='0';i.step='any';}
+    if(key==='fab')l.style.gridColumn='1 / -1';
+    i.value=value||'';fields[key]=i;box.append(l);
+  }
+  field('po','客户订单号',o.custNo);field('style','款号',o.sty);
+  field('no','生产单号',o.no||grp.ordNo);field('code','编号',o.prodNo);
+  field('fab','布料',o.fab||grp.fab);
+  field('width','幅宽',o.width,unit);field('gsm','克重',o.weight,'g/m²');
+  var hint=document.createElement('small');
+  hint.style.cssText='grid-column:1/-1;color:#536883';
+  hint.textContent='切换幅宽单位不换算数值，请核对幅宽。';
+  box.append(hint);
+  field('color','颜色',r.colorNm);field('shade','色号',r.colorCode||r.code||c.code);
+  field('vat','缸号',r.vatNo);field('roll','疋号',r.rollNo);
+  field('kg','重量',+r.kg?r.kg:'','kg');field('m','米长',+r.m?r.m:'','米');
+  var lines,w,h,font;
+  function render(){
+    var v=k=>fields[k].value.trim(),pair=(a,k,b,j)=>[v(k)?a+'：'+v(k):'',v(j)?b+'：'+v(j):''].filter(Boolean).join('　');
+    w=+size[0].value;h=+size[1].value;
+    buttons[2].disabled=!Array.from(d.querySelectorAll('input')).every(i=>i.validity.valid)||!w||!h;
+    lines=[pair('客户订单号','po','款号','style'),pair('生产单号','no','编号','code'),v('fab')?'布料：'+v('fab'):'',
+      v('width')||v('gsm')?'规格：'+[v('width')&&v('width')+unit.value,v('gsm')&&v('gsm')+' g/m²'].filter(Boolean).join(' × '):'',
+      pair('颜色','color','色号','shade'),pair('缸号','vat','疋号','roll')].filter(Boolean);
+    lines.push('重量：'+(v('kg')?v('kg')+' kg':'—')+'　米长：'+(v('m')?v('m')+' 米':'—'));
+    paper.replaceChildren();
+    var ratio=buttons[2].disabled?1.6:w/h;
+    paper.style.height=paper.clientWidth/ratio+'px';
+    var content=document.createElement('div');
+    content.style.cssText='padding:3%;font-family:Arial,"Microsoft YaHei",sans-serif;line-height:1.32;overflow-wrap:anywhere';
+    lines.forEach((s,n)=>{var row=document.createElement('div');row.textContent=s;if(n===lines.length-1)row.style.cssText='margin-top:.2em;border-top:1px solid;font-weight:bold;font-size:1.14em';content.append(row);});
+    paper.append(content);
+    for(font=paper.clientWidth/20;font>3;font-=.25){content.style.fontSize=font+'px';if(content.offsetHeight<=paper.clientHeight*.97)break;}
+    buttons[2].disabled=buttons[2].disabled||content.offsetHeight>paper.clientHeight;
+  }
+  buttons[0].onclick=()=>d.close();
+  buttons[1].onclick=async()=>{try{await navigator.clipboard.writeText(lines.join('\n'));buttons[1].textContent='已复制';}catch(err){prompt('请手动复制',lines.join('  '));}};
+  buttons[2].onclick=()=>{
+    var win=window.open('','_blank');if(!win)return alert('请允许本站打开打印窗口');
+    win.document.write('<!doctype html><title>单疋码卡</title><style>@page{size:'+w+'mm '+h+'mm;margin:0}body{margin:0;width:'+w+'mm}*{box-sizing:border-box}</style><body></body>');
+    win.document.close();
+    var label=paper.firstChild.cloneNode(true);
+    win.document.body.append(label);
+    label.style.fontSize=(font*w/paper.clientWidth)+'mm';
+    win.focus();win.print();
+  };
+  d.oninput=()=>{buttons[1].textContent='复制码卡';render();};
+  d.onkeydown=ev=>ev.stopPropagation();
+  var observer=new ResizeObserver(render);
+  d.onclose=()=>{observer.disconnect();d.remove();};
+  document.body.append(d);d.showModal();render();observer.observe(box);
+}
 function openRollList(k,grp,rolls){
   if(!grp||!rolls){alert('无法获取匹明细数据');return;}
   var grpRolls=rolls.filter(function(r){
@@ -17528,6 +17604,7 @@ function openRollList(k,grp,rolls){
             tr.lastElementChild.appendChild(mkBtn('转结余','bs bsm',function(){openSurplusAction('convert',r);}));
           }
         }
+        if(r.status==='in'||r.status==='out')tr.lastElementChild.appendChild(mkBtn('码卡','btn bsm bs',function(){openRollCard(r,grp);}));
         // 修改后更新合计行
         var totKGnow=grpRolls.reduce(function(s,x){return s+(parseFloat(x.kg)||0);},0);
         var totMnow=grpRolls.reduce(function(s,x){return s+(parseFloat(x.m)||0);},0);

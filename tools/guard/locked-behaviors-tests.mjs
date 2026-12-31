@@ -734,7 +734,7 @@ test('客户退货→退回布行：自动红冲现货采购(布行退款−扣�
 test('多色合并送货单：青色按钮可用 + 打印即出库进出货记录', () => {
   // 打印函数引用暴露给保存回调(修复跨作用域导致青色按钮无反应)
   if (!/_mcPrint=printMultiColorSheet;/.test(html)) throw new Error('多色送货单打印函数未暴露给保存回调(青色按钮会无反应)');
-  if (!/if\(_mcPrint\)_mcPrint\(o,rec\.no\)/.test(html)) throw new Error('多色送货单保存回调未调用打印');
+  if (!/if\(_mcPrint\)_mcPrint\(o,rec\.no,confirmed,rec\.date,/.test(html)) throw new Error('多色送货单保存回调未调用打印');
   // 出库:勾选颜色在库疋全部出库+生成fgout(与登记出货同口径)
   if (!/function shipMultiColor\(o\)/.test(html)) throw new Error('缺少多色送货单出库 shipMultiColor');
   if (!/var rec=shipMultiColor\(o\);/.test(html)) throw new Error('多色送货单保存未触发出库');

@@ -51,6 +51,41 @@ with sync_playwright() as pw:
     browser=pw.chromium.launch(headless=True,executable_path=str(sorted(shells)[-1]) if shells else None)
     note('browser',browser.version)
     p=fresh()
+    e=p.evaluate
+    e("""()=>{let o=DB.orders[0];o.colors=Array.from({length:8},(_,i)=>({nm:'颜色'+i,extraPr:i===0?'2':'0'}));DB.orders=[o];DB.spots=[{ordId:o.id,colors:[{nm:'颜色0',actQty:40}]}];openMultiColorSheet()}""")
+    p.select_option('#mc-ord','order-A')
+    p.get_by_text('去多色合并入库',exact=True).click()
+    assert p.input_value('#mci-ord')=='order-A'
+    for i in range(8):
+        p.locator('.mci-w').nth(i).fill('18 22' if i==0 else ('1 2 3 4 5 6 7 8 9' if i==1 else '10'))
+    p.locator('#ov .mf .bp').last.click()
+    assert e('fgRolls().length')==17
+    e('openMultiColorSheet()')
+    p.select_option('#mc-ord','order-A')
+    p.locator('#mc-clr-grid summary').first.click()
+    p.locator('.mc-roll').nth(1).uncheck()
+    p.check('#mc-unitPr')
+    p.get_by_text('仅预览',exact=False).last.click()
+    assert e("!DB.fgouts.length&&fgRolls().every(r=>r.status==='in')&&_prints.at(-1).includes('123.00 KG')&&_prints.at(-1).includes('续 9')")
+    p.locator('#ov .mf .bp').last.click()
+    assert e("DB.fgouts.length===1&&DB.fgouts[0].rollIds.length===16&&fgRolls().filter(r=>r.status==='in').map(r=>r.kg).join()==='22'")
+    assert e("arecComputeTotals({outIds:[DB.fgouts[0].id]}).balance===4341&&_prints.at(-1).includes('4341.00')")
+    e("printFGOut(DB.fgouts[0].id)")
+    assert e("DB.fgouts.length===1&&_prints.at(-1).includes('续 9')&&_prints.at(-1).includes('123.00 KG')")
+    assert not errors
+    e("cm();pgARec();openARecModal()")
+    p.select_option('#ar-cust','模拟客户');p.fill('#ar-month',e('fgLocalDate().slice(0,7)'))
+    p.get_by_text("拉取未对账出货记录",exact=False).last.click()
+    for cb in p.locator('.ar-out-cb:not(.ar-ret-cb)').all():cb.check()
+    assert '4341.00' in p.locator('#ar-calc-balance').inner_text().replace(',','')
+    p.locator('#ov .mf .bp').last.click()
+    p.wait_for_timeout(400)
+    assert e("Number(DB.arecs[0].balanceAmt)===4341")
+    assert not errors
+    p.close()
+    dialogs.clear()
+    print('PASS 8 colors, 16 rolls shipped, 22 kg retained, preview/reprint/AR')
+    p=fresh()
 
     e=p.evaluate
     e("""()=>{const o=DB.orders[0];o.unitPr='100';DB.orders=[o];saveFgRolls([25,100].map((kg,i)=>({id:'r'+i,kg,ordId:o.id,colorNm:'本白',status:'in'})));openFGOutM(o.id)}""")

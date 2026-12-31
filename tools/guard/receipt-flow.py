@@ -50,6 +50,24 @@ with sync_playwright() as pw:
     shells=list((Path(os.getenv('LOCALAPPDATA',''))/'ms-playwright').glob('chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe'))
     browser=pw.chromium.launch(headless=True,executable_path=str(sorted(shells)[-1]) if shells else None)
     note('browser',browser.version)
+    p=fresh();e=p.evaluate
+    p.set_default_timeout(2500)
+    e("""()=>{DB.orders=[{...DB.orders[0],no:'G20260719',ordDate:'2026-12-22',miscCost:100},{...DB.orders[1],no:'G20260695',ordDate:'2026-09-01',miscCost:10,custNm:'客户乙'}];pgGrossProfit()}""")
+    assert '719' in p.locator('.prof-ord').first.inner_text(),errors
+    assert e("document.querySelector('#profit-sort').offsetTop===document.querySelector('#profit-search').offsetTop")
+    p.select_option('#profit-sort','profit')
+    assert '695' in p.locator('.prof-ord').first.inner_text()
+    p.locator('#profit-search').press_sequentially('719')
+    assert p.locator('.prof-ord').count()==1
+    p.locator('.prof-ord').click()
+    assert '100.00' in p.inner_text('.prof-d')
+    p.get_by_text('按月份',exact=True).last.click()
+    assert '719' in p.inner_text('.profit-month-detail') and p.locator('.profit-month-detail:visible').count()==1
+    p.locator('.profit-month').last.click()
+    assert '客户乙' in p.locator('.profit-month-detail:visible').last.inner_text()
+    assert not errors,errors
+    print('PASS profit sort, search, cost and month drilldown')
+    p.close()
     p=fresh()
     e=p.evaluate
     title=p.title()

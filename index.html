@@ -5477,16 +5477,16 @@ function pgGrossProfit(){
   orders.forEach(function(o){if(o.id)ordById[o.id]=o;if(o.no)ordByNo[o.no]=o;});
   function ordOf(rec){return (rec.ordNo&&ordByNo[rec.ordNo])||(rec.ordId&&ordById[rec.ordId])||null;}
   var rolls=fgRolls();
-  function money(x){return '¥'+Math.round(x||0).toLocaleString();}
+  function money(x){return '¥'+Number(x||0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});}
 
   // ── 统一数据：按订单聚合收入/成本，再派生 客户/月份 ──
   var OS={}; // ordId -> {ord,rev,feeCost,matCost}
   function getOS(ord){var k=ord.id||('no_'+ord.no);if(!OS[k])OS[k]={ord:ord,rev:0,feeCost:0,matCost:0,gfCost:0,miscCost:0,stockCost:0,procCost:{},invoicedCost:0,makeupCost:0};return OS[k];}
-  // ── 落袋口径（综合税耗）：落袋利润 = 实收 − 实付成本 − 税金 ──
-  // 税金：开票订单=实收×综合税耗率(默认6%，含买票+增值税尾数)；现金不开票订单=0
+  // ── 落袋口径（综合税耗）：预估利润 = 出货净额 − 已录成本 − 税金 ──
+  // 税金：开票订单=出货净额×综合税耗率(默认6%，含买票+增值税尾数)；现金不开票订单=0
   var TB=(parseFloat(window._taxBurden!=null?window._taxBurden:(CO.taxBurden!=null?CO.taxBurden:6))||0)/100; // 综合税耗率(默认6%)
   var orphan={rev:0}; // 无关联订单的出货（快速出货等）
-  // 收入：实收(含税原值) — 走收入唯一口径 outBillAmount(逐疋含加价)，与对账单/打印完全一致
+  // 收入：出货净额(含税原值) — 走收入唯一口径 outBillAmount(逐疋含加价)，与对账单/打印完全一致
   (DB.fgouts||[]).forEach(function(o){
     if(o.voided)return;
     var ord=ordOf(o);
@@ -5536,7 +5536,7 @@ function pgGrossProfit(){
   var osList=Object.keys(OS).map(function(k){
     var s=OS[k];s.cost=s.feeCost+s.matCost+(s.gfCost||0)+(s.miscCost||0)+(s.stockCost||0);
     s.taxed=!(s.ord&&s.ord.taxType==='excl');           // 开票订单才有综合税耗；现金不开票=0
-    // 税金 = 综合税耗率 × max(0, 实收 − 有票采购)。有票采购自带进项抵扣，无需再买票
+    // 税金 = 综合税耗率 × max(0, 出货净额 − 有票采购)。有票采购自带进项抵扣，无需再买票
     s.invoicedCost=Math.min(s.invoicedCost||0,s.rev); // 抵扣不超过销售额
     s.taxAmt=s.taxed?(TB*Math.max(0,s.rev-(s.invoicedCost||0))):0;
     s.profit=s.rev-s.cost-s.taxAmt;s.margin=s.rev>0?(s.profit/s.rev*100):0;return s;
@@ -5551,9 +5551,9 @@ function pgGrossProfit(){
   var hdr=document.createElement('div');
   hdr.style.cssText='background:linear-gradient(90deg,#F0FDF4,#EFF6FF);border:1px solid #BBF7D0;border-radius:8px;padding:12px 16px;margin-bottom:14px;display:flex;align-items:center;gap:12px';
   hdr.innerHTML='<span style="font-size:24px">💰</span>'
-    +'<div style="flex:1"><div style="font-size:13px;font-weight:700;color:#166534">利润分析 · 落袋口径</div>'
-    +'<div style="font-size:11px;color:#475569;margin-top:3px">落袋利润 = 实收 − 实付成本 − 综合税耗。成本按实付的钱；'
-    +'<b style="color:#C2410C">开票订单：税金=实收×综合税耗率（已含买票成本+增值税尾数）；现金不开票订单=0。右侧可调。</b></div></div>';
+    +'<div style="flex:1"><div style="font-size:13px;font-weight:700;color:#166534">订单利润估算</div>'
+    +'<div style="font-size:11px;color:#475569;margin-top:3px">毛利 = 出货净额 − 已录成本。预估利润 = 毛利 − 预估税耗。'
+    +'<b style="color:#C2410C">开票订单按扣除有票采购后的正差额估算税耗。</b></div></div>';
   var taxWrap=document.createElement('div');taxWrap.style.cssText='display:flex;align-items:center;gap:6px;white-space:nowrap';
   taxWrap.innerHTML='<span style="font-size:11px;color:#475569;font-weight:600">综合税耗率</span>';
   var taxRateInp=document.createElement('input');taxRateInp.type='number';taxRateInp.step='0.5';taxRateInp.value=(TB*100).toString();
@@ -5567,10 +5567,10 @@ function pgGrossProfit(){
 
   // 汇总卡（落袋口径）
   var sr=document.createElement('div');sr.className='sr';sr.style.gridTemplateColumns='repeat(5,1fr)';
-  [['实收收入',money(totRev),'客户实付(含税)','sb'],
-   ['实付成本',money(totCost),'加工+纱线+胚布+杂费','so'],
+  [['出货净额',money(totRev),'出货扣退货，非回款','sb'],
+   ['已录成本',money(totCost),'加工、纱线、胚布、现货及杂费','so'],
    ['预估税金',money(totTax),'开票订单×'+(TB*100).toFixed(1)+'%','sr2'],
-   ['落袋利润',money(totProfit),(totRev>0?(totProfit/totRev*100).toFixed(1)+'% 利润率':''),'sg'],
+   ['预估利润',money(totProfit),(totRev>0?(totProfit/totRev*100).toFixed(1)+'% 利润率':''),'sg'],
    ['订单数',osList.length+'张','有业务','sb']
   ].forEach(function(s){
     var st=document.createElement('div');st.className='st '+s[3];
@@ -5582,21 +5582,21 @@ function pgGrossProfit(){
   // 税金说明条
   var taxBar=document.createElement('div');
   taxBar.style.cssText='font-size:11px;color:#9CA3AF;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:6px;padding:7px 14px;margin-bottom:14px';
-  taxBar.innerHTML='🧾 综合税耗（默认'+(TB*100).toFixed(1)+'%）= 买票成本 + 月底应交增值税尾数，一把算。仅开票订单计提（看销售订单·单价旁的含税/不含税）；现金不开票订单=0。此为内部管理预估，非税务申报口径。';
+  taxBar.textContent='顶部汇总全部有收入或成本的订单。下方按下单日期归月，筛选仅影响表格。金额为内部估算，未计入对账单手工调整及出货附加费。';
   pg.appendChild(taxBar);
 
   // 标签栏
   var tabBar=document.createElement('div');
   tabBar.style.cssText='display:flex;gap:0;margin-bottom:12px;border:1px solid var(--bd);border-radius:6px;overflow:hidden;width:fit-content';
   var tabs=[['cust','按客户'],['ord','按订单'],['month','按月份']];
-  var active=window._profitTab||'cust';
+  var active=window._profitTab||'ord';
   var card=document.createElement('div');card.className='card';
   var cb=document.createElement('div');cb.className='cb';cb.style.padding='0';
   card.appendChild(cb);
 
   function marginColor(mg){return mg>=25?'#16A34A':mg>=10?'#D97706':'#DC2626';}
   function tableHTML(headers,rowsHTML){
-    var t='<div style="overflow:auto;max-height:calc(100vh - 340px)"><table style="width:100%;border-collapse:collapse;font-size:11.5px;min-width:720px"><thead><tr style="background:#F3F4F6;position:sticky;top:0">';
+    var t='<div style="overflow:auto;max-height:max(300px,calc(100vh - 340px))"><table style="width:100%;border-collapse:collapse;font-size:11.5px;min-width:720px"><thead><tr style="background:#F3F4F6;position:sticky;top:0">';
     headers.forEach(function(h){t+='<th style="padding:8px 10px;text-align:'+(h.a||'left')+';color:'+(h.c||'#374151')+';white-space:nowrap">'+h.t+'</th>';});
     t+='</tr></thead><tbody>'+rowsHTML+'</tbody></table></div>';return t;
   }
@@ -5625,12 +5625,14 @@ function pgGrossProfit(){
         +pcell(c.profit)+mcell(c.margin,c.rev)
         +'<td style="padding:7px 10px;text-align:center;font-size:10.5px;color:'+cc+'">'+cmpl+'</td></tr>';
     });
-    cb.innerHTML=tableHTML([{t:'客户'},{t:'实收',a:'right',c:'#1e3a8a'},{t:'实付成本',a:'right',c:'#EA580C'},{t:'税金',a:'right',c:'#C2410C'},{t:'落袋利润',a:'right',c:'#166534'},{t:'利润率',a:'center',c:'#166534'},{t:'成本完整度',a:'center'}],rows);
+    cb.innerHTML=tableHTML([{t:'客户'},{t:'出货净额',a:'right',c:'#1e3a8a'},{t:'已录成本',a:'right',c:'#EA580C'},{t:'税金',a:'right',c:'#C2410C'},{t:'预估利润',a:'right',c:'#166534'},{t:'利润率',a:'center',c:'#166534'},{t:'成本完整度',a:'center'}],rows);
   }
+  const newest=(a,b)=>String(b.ord.no||'').localeCompare(String(a.ord.no||''),'zh-CN',{numeric:true});
   function renderOrd(){
     var q=(window._profitOrdQ||'').trim().toLowerCase();
     var mq=window._profitOrdMonth||'';
-    var list=osList.slice().sort(function(a,b){return b.profit-a.profit;});
+    const sort=window._profitSort||'no';
+    var list=osList.slice().sort((a,b)=>(sort==='profit'?b.profit-a.profit:sort==='date'?String(b.ord.ordDate||'').localeCompare(a.ord.ordDate||''):0)||newest(a,b));
     if(q){list=list.filter(function(s){var o=s.ord;return (o.no||'').toLowerCase().indexOf(q)>=0||(o.custNm||'').toLowerCase().indexOf(q)>=0||(o.fab||'').toLowerCase().indexOf(q)>=0;});}
     if(mq){list=list.filter(function(s){return (s.ord.ordDate||'').slice(0,7)===mq;});}
     cb.innerHTML='';
@@ -5639,7 +5641,12 @@ function pgGrossProfit(){
     sb.style.cssText='display:flex;align-items:center;gap:8px;padding:8px 12px;background:#F8FAFC;border-bottom:1px solid var(--bd);flex-wrap:wrap';
     var sinp=document.createElement('input');sinp.type='text';sinp.placeholder='搜订单号 / 客户 / 布类…';sinp.value=window._profitOrdQ||'';
     sinp.style.cssText='flex:1;min-width:160px;max-width:260px;padding:5px 10px;border:1.5px solid var(--bd);border-radius:6px;font-size:12px;outline:none';
-    sinp.oninput=function(){window._profitOrdQ=this.value;renderOrd();};
+    sinp.id='profit-search';sinp.style.height='30px';
+    sinp.oninput=function(e){
+      if(e.isComposing)return;
+      const pos=this.selectionStart;window._profitOrdQ=this.value;renderActive();
+      const input=cb.querySelector('#profit-search');input.focus({preventScroll:true});input.setSelectionRange(pos,pos);
+    };
     sb.appendChild(sinp);
     // 月份筛选下拉
     var months={};osList.forEach(function(s){var m=(s.ord.ordDate||'').slice(0,7);if(m&&m.length===7)months[m]=1;});
@@ -5647,9 +5654,13 @@ function pgGrossProfit(){
     msel.style.cssText='padding:5px 8px;border:1.5px solid var(--bd);border-radius:6px;font-size:12px;background:#fff;color:#374151;cursor:pointer';
     msel.innerHTML='<option value="">全部月份</option>';
     Object.keys(months).sort().reverse().forEach(function(m){var opt=document.createElement('option');opt.value=m;opt.textContent=m;if(mq===m)opt.selected=true;msel.appendChild(opt);});
-    msel.onchange=function(){window._profitOrdMonth=this.value;renderOrd();};
-    sb.appendChild(msel);
-    if(q){var clr=document.createElement('span');clr.textContent='× 清文字';clr.style.cssText='font-size:11px;color:#6B7280;cursor:pointer;padding:3px 8px;background:#E5E7EB;border-radius:4px;white-space:nowrap';clr.onclick=function(){window._profitOrdQ='';renderOrd();};sb.appendChild(clr);}
+    msel.onchange=function(){window._profitOrdMonth=this.value;renderActive();};
+    msel.style.cssText+=';width:136px;flex:none';msel.title='按下单月筛选';
+    const sortSel=mkSelect('profit-sort',[{v:'no',l:'订单号 ↓ 大到小'},{v:'date',l:'下单日期 ↓ 最新'},{v:'profit',l:'预估利润 ↓ 最高'}],sort);
+    sortSel.style.cssText=msel.style.cssText;sortSel.style.width='156px';
+    sortSel.onchange=()=>{window._profitSort=sortSel.value;renderActive();};
+    sb.append(msel,sortSel);
+    if(q){var clr=document.createElement('span');clr.textContent='× 清文字';clr.style.cssText='font-size:11px;color:#6B7280;cursor:pointer;padding:3px 8px;background:#E5E7EB;border-radius:4px;white-space:nowrap';clr.onclick=function(){window._profitOrdQ='';renderActive();};sb.appendChild(clr);}
     var scnt=document.createElement('span');scnt.style.cssText='font-size:11px;color:#9CA3AF;margin-left:auto;white-space:nowrap';
     var activeFilters=(q?1:0)+(mq?1:0);
     scnt.textContent=(activeFilters?'筛到 '+list.length+' 张 · ':'')+'共 '+osList.length+' 张订单';
@@ -5660,30 +5671,43 @@ function pgGrossProfit(){
       var bg=i%2===0?'#fff':'#F8FAFC';var o=s.ord;
       var cmpl=s.cost<=0?'<span style="color:#DC2626">⚠ 成本未录</span>':'<span style="color:#16A34A">✓</span>';
       rows+='<tr class="prof-ord" data-i="'+i+'" style="background:'+bg+';border-bottom:1px solid #F1F5F9;cursor:pointer">'
-        +'<td style="padding:7px 10px;font-family:monospace;font-weight:600;color:#4338CA"><span style="color:#9CA3AF;font-size:10px;margin-right:4px">▶</span>'+esc(o.no||'')+'</td>'
+        +'<td style="padding:7px 10px;font-family:monospace;font-weight:600;color:#4338CA"><span style="color:#9CA3AF;font-size:10px;margin-right:4px">▶</span>'+esc(o.no||'')+'</td><td style="padding:7px 10px;white-space:nowrap">'+esc(o.ordDate||'—')+'</td>'
         +'<td style="padding:7px 10px">'+esc(o.custNm||'')+'</td>'
         +'<td style="padding:7px 10px;color:#64748B;font-size:10.5px">'+esc((o.fab||'').slice(0,16))+'</td>'
         +'<td style="padding:7px 10px;text-align:right;font-weight:600">'+money(s.rev)+'</td>'
         +'<td style="padding:7px 10px;text-align:right;color:#EA580C">'+(s.cost>0?money(s.cost):'—')+'</td>'
+        +pcell(s.rev-s.cost)
         +'<td style="padding:7px 10px;text-align:right;color:#C2410C">'+(s.taxAmt?money(s.taxAmt):'—')+'</td>'
         +pcell(s.profit)+mcell(s.margin,s.rev)
         +'<td style="padding:7px 10px;text-align:center;font-size:10.5px">'+cmpl+'</td></tr>';
       var parts=[];
+      const returns=(DB.fgreturns||[]).filter(x=>returnActive(x)&&ordOf(x)===o);
+      for(const ret of returns){
+        const out=DB.fgouts.find(x=>x.id===ret.outId);
+        if(out&&!arOutIsVoided(out)){
+          const line=returnDetail(ret,out,o,rolls);
+          parts.push('出货已扣退货 '+esc(line.no)+' '+esc(line.clr)+' −'+money(line.amt));
+        }
+      }
       Object.keys(s.procCost).forEach(function(pk){if(s.procCost[pk]>0)parts.push(esc(pk)+'：'+money(s.procCost[pk]));});
       if(s.matCost>0)parts.push('纱线采购：'+money(s.matCost));
       if(s.gfCost>0)parts.push('胚布采购：'+money(s.gfCost));
       if(s.stockCost>0)parts.push('现货进货：'+money(s.stockCost));
+      for(const sp of (DB.spots||[]).filter(x=>!x.voided&&ordOf(x)===o)){
+        const refund=(sp.colors||[]).reduce((n,x)=>n+(Number(x.ret?.refund)||0),0);
+        parts.push(esc(sp.no)+' '+esc(sp.stallNm)+' '+money(sp.totalAmt)+' ＋ 杂费 '+money(sp.miscCost)+(refund?'（已扣退货 '+money(refund)+'）':''));
+      }
       if(s.miscCost>0)parts.push('其它成本：'+money(s.miscCost));
       if(s.makeupCost>0)parts.push('<span style="color:#B45309">↳ 其中补产损耗(我方短缺)：'+money(s.makeupCost)+'</span>');
       if(s.taxed&&s.invoicedCost>0)parts.push('<span style="color:#16a34a">已抵进项(有票采购)：'+money(s.invoicedCost)+'</span>');
-      if(s.taxAmt>0)parts.push('综合税耗('+(TB*100).toFixed(1)+'%×(实收−有票采购))：'+money(s.taxAmt));
+      if(s.taxAmt>0)parts.push('综合税耗('+(TB*100).toFixed(1)+'%×(出货净额−有票采购))：'+money(s.taxAmt));
       else if(s.rev>0)parts.push(s.taxed?'税金：0(有票采购已覆盖)':'税金：0(现金不开票)');
       var detail=parts.length?parts.join('　·　'):'该订单暂无成本明细（加工费/纱线均未录入）';
       rows+='<tr class="prof-d prof-d-'+i+'" style="display:none;background:#FCFCFE;border-bottom:1px solid #F1F5F9">'
-        +'<td colspan="9" style="padding:6px 10px 6px 28px;font-size:10.5px;color:#475569">💴 落袋构成：'+detail+'</td></tr>';
+        +'<td colspan="11" style="padding:6px 10px 6px 28px;font-size:10.5px;color:#475569">💴 成本与税耗：'+detail+'</td></tr>';
     });
     var tw=document.createElement('div');
-    tw.innerHTML=tableHTML([{t:'订单号'},{t:'客户'},{t:'布类'},{t:'实收',a:'right',c:'#1e3a8a'},{t:'实付成本',a:'right',c:'#EA580C'},{t:'税金',a:'right',c:'#C2410C'},{t:'落袋利润',a:'right',c:'#166534'},{t:'利润率',a:'center',c:'#166534'},{t:'录入',a:'center'}],rows);
+    tw.innerHTML=tableHTML([{t:'订单号'},{t:'下单日期'},{t:'客户'},{t:'布类'},{t:'出货净额',a:'right',c:'#1e3a8a'},{t:'已录成本',a:'right',c:'#EA580C'},{t:'毛利',a:'right'},{t:'预估税耗',a:'right',c:'#C2410C'},{t:'预估利润',a:'right',c:'#166534'},{t:'利润率',a:'center',c:'#166534'},{t:'录入',a:'center'}],rows);
     cb.appendChild(tw);
     cb.querySelectorAll('.prof-ord').forEach(function(row){
       row.onclick=function(){
@@ -5692,8 +5716,6 @@ function pgGrossProfit(){
         cb.querySelectorAll('.prof-d-'+idx).forEach(function(d){d.style.display=open?'none':'';});
       };
     });
-    // 自动聚焦搜索框（方便继续输入）
-    setTimeout(function(){if(q)sinp.focus();},0);
   }
   function renderMonth(){
     var custFilter=window._profitMonthCust||'';
@@ -5707,9 +5729,9 @@ function pgGrossProfit(){
     csel.innerHTML='<option value="">全部客户</option>';
     var custNames={};osList.forEach(function(s){if(s.ord.custNm)custNames[s.ord.custNm]=1;});
     Object.keys(custNames).sort().forEach(function(nm){var opt=document.createElement('option');opt.value=nm;opt.textContent=nm;if(custFilter===nm)opt.selected=true;csel.appendChild(opt);});
-    csel.onchange=function(){window._profitMonthCust=this.value;renderMonth();};
-    fb.appendChild(csel);
-    if(custFilter){var clr2=document.createElement('span');clr2.textContent='× 全部客户';clr2.style.cssText='font-size:11px;color:#6B7280;cursor:pointer;padding:3px 8px;background:#E5E7EB;border-radius:4px;white-space:nowrap';clr2.onclick=function(){window._profitMonthCust='';renderMonth();};fb.appendChild(clr2);}
+    csel.onchange=function(){window._profitMonthCust=this.value;renderActive();};
+    fb.style.flexWrap='wrap';fb.append(csel,'点击月份展开客户及订单');
+    if(custFilter){var clr2=document.createElement('span');clr2.textContent='× 全部客户';clr2.style.cssText='font-size:11px;color:#6B7280;cursor:pointer;padding:3px 8px;background:#E5E7EB;border-radius:4px;white-space:nowrap';clr2.onclick=function(){window._profitMonthCust='';renderActive();};fb.appendChild(clr2);}
     var fcnt=document.createElement('span');fcnt.style.cssText='font-size:11px;color:#9CA3AF;margin-left:auto;white-space:nowrap';
     fcnt.textContent=(custFilter?'筛选：'+custFilter+' · ':'')+baseList.length+' 张订单';
     fb.appendChild(fcnt);cb.appendChild(fb);
@@ -5718,22 +5740,30 @@ function pgGrossProfit(){
     baseList.forEach(function(s){
       var mk=(s.ord.ordDate||'').slice(0,7)||'(无下单日期)';
       if(!mon[mk])mon[mk]={mk:mk,rev:0,cost:0,tax:0,n:0};
-      mon[mk].rev+=s.rev;mon[mk].cost+=s.cost;mon[mk].tax+=(s.taxAmt||0);mon[mk].n++;
+      mon[mk].rev+=s.rev;mon[mk].cost+=s.cost;mon[mk].tax+=(s.taxAmt||0);mon[mk].n++;(mon[mk].items||=[]).push(s);
     });
-    var list=Object.keys(mon).map(function(k){var m=mon[k];m.profit=m.rev-m.cost-m.tax;m.margin=m.rev>0?(m.profit/m.rev*100):0;return m;}).sort(function(a,b){return a.mk<b.mk?1:-1;});
+    var list=Object.keys(mon).map(function(k){var m=mon[k];m.profit=m.rev-m.cost-m.tax;m.margin=m.rev>0?(m.profit/m.rev*100):0;return m;}).sort(function(a,b){return b.mk.localeCompare(a.mk);});
     if(!list.length){var em=document.createElement('div');em.style.cssText='padding:30px;text-align:center;color:var(--t3)';em.textContent='暂无数据';cb.appendChild(em);return;}
-    var rows='';list.forEach(function(m,i){
-      var bg=i%2===0?'#fff':'#F8FAFC';
-      rows+='<tr style="background:'+bg+';border-bottom:1px solid #F1F5F9">'
-        +'<td style="padding:7px 10px;font-weight:600">'+esc(m.mk)+'</td>'
-        +'<td style="padding:7px 10px;text-align:center;color:#64748B">'+m.n+'</td>'
-        +'<td style="padding:7px 10px;text-align:right;font-weight:600">'+money(m.rev)+'</td>'
-        +'<td style="padding:7px 10px;text-align:right;color:#EA580C">'+(m.cost>0?money(m.cost):'—')+'</td>'
-        +'<td style="padding:7px 10px;text-align:right;color:#C2410C">'+(m.tax?money(m.tax):'—')+'</td>'
-        +pcell(m.profit)+mcell(m.margin,m.rev)+'</tr>';
+    const cell=(v,align='left')=>'<td style="padding:8px 10px;text-align:'+align+'">'+esc(v)+'</td>';
+    const amounts=x=>cell(money(x.rev),'right')+cell(x.cost?money(x.cost):'未录','right')+pcell(x.rev-x.cost)+cell(money(x.taxAmt??x.tax),'right')+pcell(x.profit)+mcell(x.margin,x.rev);
+    let rows='';
+    list.forEach((m,i)=>{
+      const items=mon[m.mk].items.sort(newest);
+      const names=[...new Set(items.map(x=>x.ord.custNm||'未填客户'))];
+      const summary=names.length===1?names[0]:names.length+' 家客户';
+      rows+='<tr class="profit-month" style="background:#edf4ff;font-weight:600;cursor:pointer"><td style="padding:7px 10px"><button type="button" style="border:0;background:none;color:#164a9d;cursor:pointer;font-weight:700" aria-expanded="'+(!i)+'">'+(i?'▶ ':'▼ ')+esc(m.mk)+'</button></td>'+cell(summary)+cell(m.n+' 张订单')+amounts(m)+'</tr>';
+      for(const x of items){
+        const o=x.ord;
+        rows+='<tr class="profit-month-detail" style="border-bottom:1px solid #edf1f6;display:'+(i?'none':'table-row')+'">'+cell(o.no||'—')+cell(o.custNm||'未填客户')+cell(o.fab||'—')+amounts(x)+'</tr>';
+      }
     });
-    var tw=document.createElement('div');
-    tw.innerHTML=tableHTML([{t:'月份（按下单月）'},{t:'订单数',a:'center'},{t:'实收',a:'right',c:'#1e3a8a'},{t:'实付成本',a:'right',c:'#EA580C'},{t:'税金',a:'right',c:'#C2410C'},{t:'落袋利润',a:'right',c:'#166534'},{t:'利润率',a:'center',c:'#166534'}],rows);
+    const tw=document.createElement('div');
+    tw.innerHTML=tableHTML([{t:'下单月 / 订单号'},{t:'客户'},{t:'订单数 / 布类'},...['出货净额','已录成本','毛利','预估税耗','预估利润','利润率'].map(t=>({t,a:t==='利润率'?'center':'right'}))],rows);
+    tw.querySelectorAll('.profit-month').forEach(row=>row.onclick=()=>{
+      const btn=row.querySelector('button'),expand=btn.getAttribute('aria-expanded')!=='true';
+      btn.setAttribute('aria-expanded',String(expand));btn.textContent=(expand?'▼':'▶')+btn.textContent.slice(1);
+      for(let r=row.nextElementSibling;r?.classList.contains('profit-month-detail');r=r.nextElementSibling)r.style.display=expand?'table-row':'none';
+    });
     cb.appendChild(tw);
   }
   function renderActive(){
@@ -5741,7 +5771,7 @@ function pgGrossProfit(){
     // 底部说明
     var note=document.createElement('div');note.style.cssText='font-size:10.5px;color:var(--t3);padding:8px 12px;line-height:1.7';
     note.innerHTML='利润率：<span style="color:#16A34A">≥25%绿</span>/<span style="color:#D97706">10-25%橙</span>/<span style="color:#DC2626">&lt;10%红</span>。'
-      +'落袋利润 = 实收 − 实付成本 − 税金（销项−进项）。⚠️「成本未录」= 该单加工费未录、利润偏高，去「加工跟踪」补录后自动变准。';
+      +'预估利润 = 出货净额 − 已录成本 − 预估税耗。⚠️「成本未录」= 该单尚无成本，利润可能偏高。';
     cb.appendChild(note);
   }
   tabs.forEach(function(tb){

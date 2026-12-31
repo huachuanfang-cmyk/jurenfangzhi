@@ -250,7 +250,7 @@ input[type=number]{-moz-appearance:textfield}
       <button class="btn-primary" id="login-btn">登 录</button>
       <!-- 注册已关闭，仅允许已创建的用户登录 -->
     </div>
-    <div id="login-ver">多色入库 1231.2</div>
+    <div id="login-ver">多色入库 1231.3</div>
   </div>
 </div>
 <div id="app" style="display:none">
@@ -299,7 +299,7 @@ input[type=number]{-moz-appearance:textfield}
 <div id="mn">
   <div class="topb">
     <div><h1 id="pt">工作台</h1><p id="ps">东莞市巨人纺织有限公司</p></div>
-    <div style="text-align:center;font-size:11px;color:var(--t3)"><div id="clk"></div><div id="app-build" style="font-size:10px" title="当前前端版本">多色入库 1231.2</div></div>
+    <div style="text-align:center;font-size:11px;color:var(--t3)"><div id="clk"></div><div id="app-build" style="font-size:10px" title="当前前端版本">多色入库 1231.3</div></div>
     <div style="display:flex;gap:6px"><button id="chpwd-btn" class="btn bs bsm" style="display:none;font-size:12px;padding:4px 10px" title="修改我的登录密码" onclick="openChangePassword()">🔑 修改密码</button><button id="lock-btn" class="btn bs bsm" style="display:none;font-size:14px;padding:4px 10px" title="一键锁屏" onclick="lockScreen()">🔒</button><button id="logout-btn" class="btn bs bsm" style="display:none">安全退出</button></div>
   </div>
   <div class="pg" id="pg"></div>
@@ -11759,7 +11759,15 @@ function printMultiColorSheet(o,noOverride,list,date,unitPr){
     }
 // ══ 多色合并入库（一次登记多色，每色逐卷重量；自动核对现货采购实际重量）══
 function openMultiColorIn(){
-  var orders=(DB.orders||[]).filter(function(o){return o.status!=='cancelled';});
+  // 同浏览器的其他标签页可能已保存新色号。仅重读销售订单，不刷新库存或重建编辑中的表单。
+  function savedOrders(){
+    const raw=localStorage.getItem(DB.k('o'));
+    if(raw===null)return DB.orders||[];
+    const rows=JSON.parse(raw);
+    if(!Array.isArray(rows))throw new Error('无法读取已保存订单');
+    return rows;
+  }
+  var orders=savedOrders().filter(function(o){return o.status!=='cancelled';});
   let unit='KG',snapshot='';
   function signature(o){return JSON.stringify([o.prUnit,o.colors]);}
   function parseW(s){
@@ -11807,7 +11815,7 @@ function openMultiColorIn(){
     }
     ordSel.onchange=function(){
       wrap.innerHTML='';
-      const o=(DB.orders||[]).find(x=>x.id===ordSel.value&&x.status!=='cancelled');
+      const o=savedOrders().find(x=>x.id===ordSel.value&&x.status!=='cancelled');
       if(!o){totBar.style.display='none';return;}
       unit=mcUnit(o);snapshot=signature(o);
       const clrs=(o.colors||[]).map(c=>({...c,target:0}));
@@ -11855,7 +11863,7 @@ function openMultiColorIn(){
     var savedN='';
     try{
       var ordId=(document.getElementById('mci-ord')||{value:''}).value;
-      var o=(DB.orders||[]).find(x=>x.id===ordId&&x.status!=='cancelled');
+      var o=savedOrders().find(x=>x.id===ordId&&x.status!=='cancelled');
       if(o&&signature(o)!==snapshot)return alert('销售订单色号、数量或计价单位已变化，请重新选择订单核对后再入库');
       const invalid=Array.from(document.querySelectorAll('#mci-wrap .mci-w')).find(el=>!parseW(el.value));
       if(invalid){invalid.focus();return alert('逐疋数量必须是正数，最多两位小数，请用空格或逗号分隔');}
@@ -11873,6 +11881,8 @@ function openMultiColorIn(){
       if(!confirm(o.no+' · '+o.custNm+'\n本次入库 '+batches.length+' 行，'+total.length+' 疋，共 '+total.reduce((n,x)=>n+x,0).toFixed(2)+' '+unit+'。请确认数量和单位。'))return;
       var noVat=batches.filter(function(b){return !b.vatNo;});
       if(noVat.length&&!confirm(noVat.length+' 个颜色没填缸号，仍然入库吗？\n（现货调货可不填；填布行批次/卷号更便于追溯）'))return;
+      const latest=savedOrders().find(x=>x.id===ordId&&x.status!=='cancelled');
+      if(!latest||signature(latest)!==snapshot)return alert('销售订单已变化，本次未入库。请重新选择订单核对色号。');
       var fgins=DB.fgins||[];var y=new Date().getFullYear();var maxNo=0;
       fgins.forEach(function(r){if(r.no&&r.no.indexOf('IN'+y)===0){var n=parseInt(r.no.slice(6))||0;if(n>maxNo)maxNo=n;}});
       var existRolls=fgRolls();var totRollN=0;

@@ -16600,7 +16600,7 @@ function pgFGStock(){
   qc.appendChild(mkBtn('📥 多色合并入库','btn bp',function(){openMultiColorIn();}));
   qc.appendChild(mkBtn('＋ 登记出货','btn bq',function(){openFGOutM(null);}));
   qc.appendChild(mkBtn('⚡ 快速出货（无订单）','btn bs',function(){openQuickOut();}));
-  qc.appendChild(mkBtn('按缸号打码卡','btn bp',function(){openRollCard({},{});}));
+  qc.appendChild(mkBtn('打码卡（缸号 / 订单）','btn bp',function(){openRollCard({},{});}));
   qc.appendChild(mkBtn('📋 多色合并送货单','btn',function(){openMultiColorSheet();}));
   // ── 快照急救按钮（仅当快照比当前出货数据多时出现）──
   (function(){
@@ -18066,7 +18066,7 @@ function openRollCard(r,grp){
     l.append(name,i);if(suffix)l.append(suffix);
     if(suffix){i.type='number';i.min='0';i.step='any';}
     if(key==='fab')l.style.gridColumn='1 / -1';
-    i.value=value||'';fields[key]=i;box.append(l);
+    i.dataset.card=key;i.value=value||'';fields[key]=i;box.append(l);
   }
   field('vat','缸号',r.vatNo);field('roll','疋号',r.rollNo);
   fields.vat.placeholder='输入完整缸号';
@@ -18104,6 +18104,7 @@ function openRollCard(r,grp){
     render();
   }
   fields.vat.oninput=function(){
+    if(byOrder)return;
     var key=this.value.trim().toUpperCase();
     loadCard({},{});
     matches.replaceChildren();
@@ -18129,6 +18130,71 @@ function openRollCard(r,grp){
     });
   };
   if(!r.id)matches.textContent='按入库缸号查找，换缸会清空上疋资料。';
+
+  // 订单样板只取销售资料，疋级信息留给本次手填。
+  const source=document.createElement('div');
+  source.style.cssText='grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:6px';
+  source.innerHTML='<button type="button">按缸号查找</button><button type="button">按订单选色</button><input type="search" placeholder="订单号或尾号，如 719" aria-label="查找销售订单"><select aria-label="选择订单颜色" style="width:100%"></select>';
+  box.prepend(source);
+  const [vatBtn,orderBtn,query,colors]=source.children;
+  let byOrder=false,selected=null;
+  function switchSource(next){
+    if(next!==byOrder){
+      const keepVat=next&&!fields.no.value&&!fields.color.value&&!pending?fields.vat.value:'';
+      loadCard({},{});fields.vat.value=keepVat;
+      query.value='';selected=null;colors.replaceChildren();matches.replaceChildren();
+      pending=next;
+      matches.textContent=next?'输入订单号后选择颜色，无需入库。':'按入库缸号查找，换缸会清空上疋资料。';
+      (next?query:fields.vat).hidden=false;
+    }
+    byOrder=next;
+    vatBtn.className=next?'btn bs':'btn bp';orderBtn.className=next?'btn bp':'btn bs';
+    query.hidden=colors.hidden=!next;
+    colors.disabled=!selected;
+    fields.vat.placeholder=next?'选填，不查库存':'输入完整缸号';
+    fields.no.readOnly=next;
+    if(next&&!colors.length)colors.add(new Option('请先选订单',''));
+  }
+  vatBtn.onclick=()=>{if(byOrder){switchSource(false);fields.vat.focus();render();}};
+  orderBtn.onclick=()=>{if(!byOrder){switchSource(true);query.focus();render();}};
+  function chooseOrder(order){
+    selected=order;query.value=order.no;
+    const rows=order.colors||[];
+    loadCard({},order);pending=rows.length>0;
+    colors.replaceChildren(new Option(rows.length?'请选择颜色':'手填颜色和色号',''));
+    rows.forEach((x,i)=>colors.add(new Option([x.nm,x.code,'第'+(i+1)+'行'].filter(Boolean).join(' · '),String(i))));
+    colors.disabled=!rows.length;
+    matches.textContent=[order.custNm,order.fab,rows.length>1?'请选择颜色':''].filter(Boolean).join(' · ');
+    if(rows.length===1){colors.value='0';colors.onchange();}
+    render();
+  }
+  colors.onchange=()=>{
+    if(!selected)return;
+    const x=selected.colors[colors.value];
+    if(fields.color.value||fields.shade.value)fields.vat.value='';
+    for(const k of ['roll','kg','m','ticket'])fields[k].value='';
+    fields.color.value=x?.nm||'';fields.shade.value=x?.code||'';
+    pending=!x;
+    matches.textContent=[selected.custNm,x?(x.code?'已带入颜色和色号':'请手填色号'):'请选择颜色'].filter(Boolean).join(' · ');
+    render();
+  };
+  query.oninput=()=>{
+    if(selected)fields.vat.value='';
+    selected=null;loadCard({},{});pending=true;
+    colors.replaceChildren(new Option('请先选订单',''));colors.disabled=true;
+    const key=query.value.trim().toUpperCase();
+    const found=key?DB.orders.filter(x=>x.no&&x.status!=='cancelled'&&x.no.toUpperCase().includes(key)).sort((a,b)=>b.no.localeCompare(a.no)):[];
+    const exact=found.filter(x=>x.no.toUpperCase()===key);
+    if(exact.length===1)return chooseOrder(exact[0]);
+    matches.textContent=!key?'请输入订单号或尾号':found.length?'请选择订单（'+found.length+' 张）':'未找到销售订单';
+    found.forEach(x=>{
+      const b=document.createElement('button');b.type='button';b.className='btn bs bsm';
+      b.style.cssText='display:block;width:100%;text-align:left;white-space:normal;margin-top:4px';
+      b.textContent=[x.no,x.custNm,x.fab].filter(Boolean).join(' · ');
+      b.onclick=()=>chooseOrder(x);matches.append(b);
+    });
+  };
+  switchSource(false);
 
   function render(){
     var v=k=>fields[k].value.trim(),pair=(a,k,b,j)=>[v(k)?a+'：'+v(k):'',v(j)?b+'：'+v(j):''].filter(Boolean).join('　');

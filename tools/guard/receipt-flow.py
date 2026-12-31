@@ -66,6 +66,23 @@ with sync_playwright() as pw:
     p.locator('.profit-month').last.click()
     assert '客户乙' in p.locator('.profit-month-detail:visible').last.inner_text()
     assert not errors,errors
+    e("""()=>{DB.orders=DB.orders.map((o,i)=>({...o,colors:i?[{nm:'白',code:'W'}]:[{nm:'大红',code:'C63'},{nm:'大红',code:'C28'}]}));openRollCard({},{})}""")
+    def card(k):return p.locator('[data-card="'+k+'"]')
+    card('vat').fill('unknown')
+    p.get_by_text('按订单选色',exact=True).click()
+    q=p.locator('.rollCard input[type=search]')
+    q.fill('719')
+    p.locator('.rollCard .inputs button').last.click()
+    assert p.get_by_text('打印码卡',exact=True).is_disabled()
+    p.select_option('[aria-label=选择订单颜色]','1')
+    assert card('shade').input_value()=='C28' and card('vat').input_value()=='unknown'
+    card('vat').fill('123')
+    assert card('color').input_value()=='大红' and p.get_by_text('打印码卡',exact=True).is_enabled()
+    q.fill('G20260695')
+    assert card('shade').input_value()=='W' and not card('vat').input_value()
+    p.get_by_text('按缸号查找',exact=True).click()
+    assert not card('shade').input_value() and not errors,errors
+    print('PASS order sample labels')
     print('PASS profit sort, search, cost and month drilldown')
     p.close()
     p=fresh()

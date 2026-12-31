@@ -357,6 +357,7 @@ function getHelpers() {
       extractFn('outBillAmount'),
       extractFn('retKgTotal'),
       extractFn('retKgDeduct'),
+      extractFn('returnInfo'),extractFn('returnActive'),extractFn('returnDetail'),extractFn('returnNote'),
       extractFn('getARecReturnRows'),
       extractFn('printDoc'),
     ];

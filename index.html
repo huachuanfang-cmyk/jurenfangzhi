@@ -5495,13 +5495,15 @@ function pgGrossProfit(){
     if(ord)getOS(ord).rev+=rev;else orphan.rev+=rev;
   });
   (DB.fgreturns||[]).forEach(function(ret){
-    if(!ret||ret.status==='cancelled')return;
-    var ord=ordOf(ret);if(!ord)return;
-    var unitPr=parseFloat(ord.unitPr)||0;
-    var dq=retKgDeduct(ret)||retKgTotal(ret);
-    var retRolls=rolls.filter(function(x){return (ret.rollIds||[]).indexOf(x.id)>=0;});
-    var ex=orderColorExtra(ord,(retRolls[0]&&retRolls[0].colorNm)||''); // 退货颜色加价(唯一出处)
-    if(dq>0&&unitPr>0)getOS(ord).rev-=dq*(unitPr+ex); // 退货扣收入也含加价，与对账单一致
+    if(!returnActive(ret))return;
+    if(!returnInfo(ret).modern){
+      const ord=ordOf(ret),dq=retKgDeduct(ret)||retKgTotal(ret);
+      const first=rolls.find(x=>(ret.rollIds||[]).includes(x.id));
+      if(ord&&dq>0&&+ord.unitPr>0)getOS(ord).rev-=dq*(+ord.unitPr+orderColorExtra(ord,first?.colorNm||''));
+      return;
+    }
+    const ord=ordOf(ret),out=(DB.fgouts||[]).find(x=>x.id===ret.outId);
+    if(ord&&out&&!arOutIsVoided(out))getOS(ord).rev-=returnDetail(ret,out,ord,rolls).amt;
   });
   // taxIncl: 该笔采购/加工标了「含税(有票)」→ 有进项票可抵扣 → 计入 invoicedCost(从计税基数里扣)
   (DB.trks||[]).forEach(function(t){
@@ -11702,7 +11704,7 @@ function openMultiColorSheet(){
   om(modal);
 }
 
-function printMultiColorSheet(o,noOverride,list,date,unitPr){
+function printMultiColorSheet(o,noOverride,list,date,unitPr,sourceOut){
       if(!list.length)return alert('请先入库并勾选要出货的疋');
       var shNo=noOverride||'预览 · 未出库',groups=new Map(),totalKG=0,totalAmt=0,totalRolls=list.length;
       list.forEach(r=>{
@@ -11771,6 +11773,7 @@ function printMultiColorSheet(o,noOverride,list,date,unitPr){
         +'<div>合计'+(mcUnit(o)==='米'?'米数':'重量')+'：<span style="color:#ffc107">'+totalKG.toFixed(2)+' '+mcUnit(o)+'</span></div>'
         +(unitPr?'<div>合计金额：<span style="color:#ffc107">¥ '+totalAmt.toFixed(2)+'</span></div>':'')
         +'</div>'
+        +(sourceOut?returnNote(sourceOut,o,list):'')
         // 签字栏
         +'<div style="display:grid;grid-template-columns:1.2fr 1fr;gap:30px;padding:8px;margin-top:6px">'
         +'<div><p style="font-size:12px;margin:4px 0"><strong>制单人：</strong>'+esc(currentPreparer())+'</p>'
@@ -12163,7 +12166,7 @@ function pgARec(){
 
   // 统计卡（作废单据不计入任何应收汇总 — 行业合规要求）
   var sr=document.createElement('div');sr.className='sr';
-  function _isLive(r){return r.status!=='settled'&&r.status!=='voided';}
+  function _isLive(r){return r.status!=='settled'&&r.status!=='voided'&&!(+r.returnTotal>0&&arecComputeTotals(r).billable<0);}
   var overdueRecs=recs.filter(function(r){if(!_isLive(r))return false;var s=getDaysStatus(r.dueDate);return s.type==='overdue';});
   var warnRecs=recs.filter(function(r){if(!_isLive(r))return false;var s=getDaysStatus(r.dueDate);return s.type==='warning';});
   var totalOwed=recs.filter(_isLive).reduce(function(s,r){return s+(parseFloat(r.balanceAmt)||0);},0);
@@ -12236,9 +12239,9 @@ function pgARec(){
   function getTabRecs(key){
     if(!key)return recs;
     if(key==='settled')return recs.filter(function(r){return r.status==='settled';});
-    if(key==='unsettled')return recs.filter(function(r){return r.status!=='settled'&&r.status!=='voided';});
+    if(key==='unsettled')return recs.filter(function(r){return r.status!=='settled'&&r.status!=='voided'&&!(+r.returnTotal>0&&arecComputeTotals(r).billable<0);});
     return recs.filter(function(r){
-      if(r.status==='settled')return false;
+      if(!_isLive(r))return false;
       var s=getDaysStatus(r.dueDate);
       return s.type===key;
     });
@@ -12332,6 +12335,8 @@ function pgARec(){
       }
 
       var bal=parseFloat(r.balanceAmt)||0;
+      const credit=r.status!=='voided'&&Number(r.returnTotal)>0?Math.max(0,-arecComputeTotals(r).billable):0;
+      if(credit){stTag='退货抵扣';payTag='应退客户';}
       var dueDateStyle=st.type==='overdue'?'color:#DC2626;font-weight:700':st.type==='warning'?'color:#D97706;font-weight:600':'color:var(--t2)';
 
       var tds=[];
@@ -12346,7 +12351,7 @@ function pgARec(){
       mkARTd(esc(r.payType||''),'font-size:11px;color:var(--t2)');
       mkARTd(esc(r.dueDate||'—'),dueDateStyle+';font-size:11px');
       mkARTd('¥'+(parseFloat(r.totalAmt)||0).toFixed(2),'text-align:right;font-size:11px;white-space:nowrap;color:var(--t1)');
-      mkARTd(bal>0?'<span style="color:#C41E3A;font-weight:700;font-size:12px">¥'+bal.toFixed(2)+'</span>':'<span style="color:#16a34a;font-weight:700">¥0</span>','text-align:right;white-space:nowrap');
+      mkARTd(credit?'应退 ¥'+credit.toFixed(2):bal>0?'<span style="color:#C41E3A;font-weight:700;font-size:12px">¥'+bal.toFixed(2)+'</span>':'<span style="color:#16a34a;font-weight:700">¥0</span>','text-align:right;white-space:nowrap');
       mkARTd(stTag,'');
       mkARTd(payTag,'');
       var opTd=document.createElement('td');opTd.style.cssText='padding:5px 10px;border:1px solid #e0dff5;vertical-align:middle;white-space:nowrap;background:'+bg;
@@ -12401,41 +12406,66 @@ function pgARec(){
   pg.appendChild(listCard);
 }
 
-function getARecReturnRows(rec, fgoutsDB, orders, rolls){
-  var outIds=(rec&&rec.outIds)||[];
-  var retIds=(rec&&rec.retIds)||[];
-  var rows=[];
-  (DB.fgreturns||[]).forEach(function(ret){
-    if(!ret||!ret.outId||ret.status==='cancelled')return;
-    if(retIds.length){
-      if(retIds.indexOf(ret.id)<0)return;
-    }else if(outIds.indexOf(ret.outId)<0)return;
-    var out=fgoutsDB.find(function(x){return x.id===ret.outId;});if(!out)return;
-    var ord=orders.find(function(x){return x.no===out.ordNo;})||{};
-    var oRolls=rolls.filter(function(x){return (out.rollIds||[]).indexOf(x.id)>=0;});
-    var kg=oRolls.length>0?oRolls.reduce(function(s,x){return s+(parseFloat(x.kg)||0);},0):(parseFloat(out.totalKG)||parseFloat(out.totalKg)||parseFloat(out.kg)||0);
-    var mSum=oRolls.length>0?oRolls.reduce(function(s,x){return s+(parseFloat(x.m)||0);},0):(parseFloat((out.approxM||'').replace(/[^0-9.]/g,''))||0);
-    var unitPr=parseFloat(ord.unitPr)||0;
-    var byM=(String(ord.prUnit||'').toUpperCase().indexOf('M')>=0)||(String(ord.prUnit||'').indexOf('米')>=0);
-    // 退货金额也要含该颜色加价(与出货账一致),否则退货红冲不平；加价走唯一出处 orderColorExtra
-    var _retClr=(out.clrNm||out.colorNm||(oRolls[0]&&oRolls[0].colorNm)||'');
-    var _retExtra=orderColorExtra(ord,_retClr);
+// 新退货用持久化 ID 区分数量单位和归账方式，兼容旧表的 deduct_kg 数量字段。
+function returnInfo(ret){
+  const match=/^ret2_([mk])_(period|original)_/.exec(ret.id||'');
+  return {meter:match?match[1]==='m':false,period:match?.[2]==='period',modern:!!match};
+}
+function returnActive(t){return !!t&&!t.voided&&!['cancelled','voided'].includes(t.status);}
+function returnDetail(ret,out,ord,rolls){
+  const original=rolls.filter(x=>(out.rollIds||[]).includes(x.id));
+  const selected=rolls.filter(x=>(ret.rollIds||[]).includes(x.id));
+  const info=returnInfo(ret);
+  const byM=/米|M/i.test(ord.prUnit||'');
+  const sum=(list,k)=>list.reduce((n,x)=>n+(Number(x[k])||0),0);
+  const kg=sum(original,'kg')||Number(out.totalKG||out.totalKg||out.kg)||0;
+  const m=sum(original,'m')||parseFloat(out.approxM)||0;
+  const deduction=retKgDeduct(ret)||retKgTotal(ret);
+  const meter=info.modern?info.meter:byM;
+  const qty=!info.modern&&byM&&kg>0?deduction*m/kg:deduction;
+  const items=selected.length?selected:original.slice(0,1);
+  const first=items[0]||{};
+  function price(x){
+    let unitPr=parseFloat(ord.unitPr)||0;
+    const _retExtra=orderColorExtra(ord,x.colorNm||out.clrNm||out.colorNm,x.colorCode);
     unitPr=unitPr+_retExtra;
-    var outAmt=(byM?mSum:kg)*unitPr;
-    var deductKG=retKgDeduct(ret)||retKgTotal(ret);
-    if(deductKG<=0)return;
-    var retAmt=kg>0&&outAmt>0?(deductKG/kg)*outAmt:deductKG*unitPr;
-    var retRolls=rolls.filter(function(x){return (ret.rollIds||[]).indexOf(x.id)>=0;});
-    var clrNms=retRolls.length
-      ?[...new Set(retRolls.map(function(x){return x.colorNm||'';}).filter(Boolean))].join('、')
-      :(out.clrNm||out.colorNm||'');
-    rows.push({
-      id:ret.id,no:ret.no||'',outNo:out.no||'',date:ret.date||out.date||'',fab:ord.fab||'',
-      clr:clrNms,pcs:retRolls.length||'',kg:deductKG,unitPr:unitPr,amt:retAmt,
-      reason:ret.reason||'退货扣损'
-    });
-  });
+    return unitPr;
+  }
+  const key=meter?'m':'kg',base=sum(items,key);
+  const mixed=items.some(x=>price(x)!==price(first));
+  // 旧单维持原先的计价和计算精度，避免重打改变历史余额。
+  const legacyPrice=(parseFloat(ord.unitPr)||0)+orderColorExtra(ord,out.clrNm||out.colorNm||original[0]?.colorNm||'');
+  const legacyAmount=(byM?m:kg)*legacyPrice;
+  const prior=kg>0&&legacyAmount>0?deduction/kg*legacyAmount:deduction*legacyPrice;
+  const amt=mixed&&base?items.reduce((n,x)=>n+price(x)*(Number(x[key])||0),0)*qty/base:qty*price(first);
+  const clr=[...new Set(items.map(x=>[x.colorNm,x.colorCode?'#'+String(x.colorCode).replace(/^#+/,''):''].filter(Boolean).join(' ')))].join('、');
+  return {id:ret.id,no:ret.no||'',outNo:out.no||'',date:ret.date||out.date||'',fab:ord.fab||'',
+    clr:clr||out.clrNm||out.colorNm||'',pcs:selected.length,kg:meter?0:qty,meter,qty,unit:meter?'米':'KG',
+    unitPr:!info.modern?legacyPrice:mixed?'按色计价':price(first),amt:info.modern?Number(amt.toFixed(2)):prior,reason:ret.reason||'退货扣损'};
+}
+function getARecReturnRows(rec, fgoutsDB, orders, rolls){
+  const rows=[],ids=rec?.retIds||[],outs=rec?.outIds||[];
+  for(const ret of DB.fgreturns||[]){
+    if(!returnActive(ret)||!ret.outId)continue;
+    const info=returnInfo(ret);
+    if(!ids.includes(ret.id)){
+      if(info.period||!outs.includes(ret.outId))continue;
+      if(!info.modern&&ids.some(id=>!returnInfo({id}).modern))continue;
+    }
+    const out=fgoutsDB.find(x=>x.id===ret.outId);
+    if(!out||out.voided||['voided','cancelled'].includes(out.status))continue;
+    const ord=orders.find(x=>x.no===out.ordNo)||{};
+    const row=returnDetail(ret,out,ord,rolls);
+    if(row.qty>0)rows.push(row);
+  }
   return rows;
+}
+function returnNote(out,ord,rolls){
+  if(!out)return '';
+  return (DB.fgreturns||[]).filter(t=>returnActive(t)&&t.outId===out.id&&(retKgDeduct(t)||retKgTotal(t)||t.date)).map(t=>{
+    const d=returnDetail(t,out,ord,rolls);
+    return '<div style="color:#991b1b;font-size:11px;padding:4px">'+esc([d.date,d.no,d.pcs?'退货':'扣损',d.clr,d.pcs?d.pcs+'疋':'',Number(d.qty.toFixed(2))+d.unit,d.reason].join(' '))+'</div>';
+  }).join('');
 }
 
 // ══════════════════════════════════════════════════════════
@@ -12506,6 +12536,31 @@ function refreshARecStored(rec){
 }
 
 // ── 对账单导出Excel（简洁专业版）──
+function arBatchLines(out,ord,oRolls,amt,feeAmt){
+  const outDataList=[],_byM=mcUnit(ord)==='米',noClean=(out.no||'').replace(/^[A-Z]+/,'');
+  const custNo=out.custOrdNo||ord.custNo||'',rm=feeAmt?[(out.feeNm||'附加费')+'¥'+feeAmt.toFixed(2)]:[];
+      const batches=new Map();
+      for(const roll of oRolls){
+        const key=mcBatchKey(roll);
+        if(!batches.has(key))batches.set(key,[]);
+        batches.get(key).push(roll);
+      }
+      let cumulative=0,printedCents=0,index=0;
+      for(const batch of batches.values()){
+        const first=batch[0],part=outBillAmount(out,ord,batch);
+        cumulative+=part.amt;
+        const cents=Math.round(Number((++index===batches.size?amt:cumulative).toFixed(2))*100);
+        const code=String(first.colorCode||'').trim().replace(/^#+/,'');
+        outDataList.push({
+          date:out.date||'',no:noClean,fab:ord.fab||'',clr:[first.colorNm,code?'#'+code:''].filter(Boolean).join(' '),
+          pcs:part.pcs,kg:part.kg,m:part.m,meter:_byM?part.m.toFixed(2):'',unitPr:part.dispUnitPr,amt:(cents-printedCents)/100,
+          prUnit:_byM?'米':'KG',custNo:custNo,split:true,
+          rm:[first.vatNo?'缸号 '+first.vatNo:'',index===1?rm.join('；'):''].filter(Boolean).join('；')
+        });
+        printedCents=cents;
+      }
+  return outDataList;
+}
 function exportARecExcel(id){
   if(typeof ExcelJS==='undefined'){return alert('Excel导出库未加载，请确保联网后刷新页面（Ctrl+Shift+R）再试。');}
   var r=(DB.arecs||[]).find(function(x){return x.id===id;});
@@ -12557,6 +12612,10 @@ function exportARecExcel(id){
     var clrNms=[...new Set(oRolls.map(function(x){return x.colorNm||'';}).filter(Boolean))].join('、');
     var feeAmt=parseFloat(out.feeAmt)||0;
     if(feeAmt)totalFee+=feeAmt;
+    if(out.rm==='多色合并送货单'&&oRolls.length){
+      outDataList.push(...arBatchLines(out,ord,oRolls,amt,feeAmt));
+      return;
+    }
     outDataList.push({date:out.date||'',fab:ord.fab||'',clr:clrNms,pcs:oRolls.length,
       kg:oRolls.length?kgBill:bill.kg,m:oRolls.length?mBill:bill.m,
       unitPr:unitPr,prUnit:(_byM?'米':'KG'),amt:parseFloat(amt.toFixed(2)),
@@ -12569,6 +12628,7 @@ function exportARecExcel(id){
   var addTotal=parseFloat(r.addTotal)||0;
   var paidTotal=parseFloat(r.paidTotal)||0;
   var balance=Math.max(0,grandTotal+totalFee-returnTotal-deductTotal+addTotal-paidTotal);
+  const credit=returnTotal>0?Math.max(0,returnTotal+deductTotal+paidTotal-grandTotal-totalFee-addTotal):0;
 
   // ── 样式常量（极简：只用蓝色系，白底为主）──
   var FN='Microsoft YaHei';
@@ -12665,11 +12725,11 @@ function exportARecExcel(id){
     sc(dr.getCell(7),bg,{bold:true,size:10,color:{argb:BLUE}},{horizontal:'right'},BD_LIGHT,'#,##0.00');
   });
   returnDataList.forEach(function(d){
-    var dr=ws.addRow([d.date,'退货扣损：'+d.fab,d.clr,d.pcs||'',-d.kg,d.unitPr,-d.amt,(d.no||'').replace(/^[A-Z]+/,''),(d.outNo||'').replace(/^[A-Z]+/,''),d.reason]);
+    var dr=ws.addRow([d.date,'退货扣损：'+d.fab,d.clr,d.pcs?-d.pcs:'',-d.qty,d.unitPr,-d.amt,(d.no||'').replace(/^[A-Z]+/,''),(d.outNo||'').replace(/^[A-Z]+/,''),d.reason]);
     dr.height=22;
     dr.eachCell(function(cell){sc(cell,F_WHITE,{size:10,color:{argb:RED}},{horizontal:'left'},BD_LIGHT);});
     sc(dr.getCell(4),F_WHITE,{size:10,color:{argb:RED}},{horizontal:'center'},BD_LIGHT);
-    sc(dr.getCell(5),F_WHITE,{size:10,color:{argb:RED}},{horizontal:'right'},BD_LIGHT,'#,##0.0');
+    sc(dr.getCell(5),F_WHITE,{size:10,color:{argb:RED}},{horizontal:'right'},BD_LIGHT,d.meter?'#,##0.0# "米"':'#,##0.0# "KG"');
     sc(dr.getCell(6),F_WHITE,{size:10,color:{argb:RED}},{horizontal:'right'},BD_LIGHT,'#,##0.00');
     sc(dr.getCell(7),F_WHITE,{bold:true,size:10,color:{argb:RED}},{horizontal:'right'},BD_LIGHT,'#,##0.00');
   });
@@ -12682,6 +12742,11 @@ function exportARecExcel(id){
   sc(stRow.getCell(7),F_SUBTOTAL,{bold:true,size:10,color:{argb:DARK}},{horizontal:'right'},BD_LIGHT);
   sc(stRow.getCell(9),F_SUBTOTAL,{bold:true,size:11,color:{argb:BLUE}},{horizontal:'right'},BD_LIGHT,'#,##0.00');
   ws.mergeCells('G'+stRow.number+':H'+stRow.number);
+  if(returnTotal){
+    const creditRow=ws.addRow(['','','','','','','退货扣损合计','',-arMoney(returnTotal),'']);
+    ws.mergeCells('G'+creditRow.number+':H'+creditRow.number);
+    creditRow.getCell(9).numFmt='#,##0.00';
+  }
   if(totalFee){
     var feeRow=ws.addRow(['','','','','','','出货附加费','',arMoney(totalFee),'']);
     ws.mergeCells('G'+feeRow.number+':H'+feeRow.number);
@@ -12721,7 +12786,7 @@ function exportARecExcel(id){
   });
 
   // 余额（极浅蓝底 + 红色大字 + 仅顶部细分隔线，无边框盒）
-  var balRow=ws.addRow(['','','','','','','本期应付余额','',parseFloat(balance.toFixed(2)),'']);
+  var balRow=ws.addRow(['','','','','','',credit>0.004?'应退客户':'本期应付余额','',parseFloat((credit||balance).toFixed(2)),'']);
   balRow.height=30;
   // 全行极浅蓝底，顶部只加一根极细蓝灰色分隔线
   balRow.eachCell(function(cell){
@@ -12869,26 +12934,7 @@ function printARec(id){
     }
     // 只拆打印行。货款和附加费仍按送货单计一次，分行尾差按累计金额取整。
     if(out.rm==='多色合并送货单'&&oRolls.length){
-      const batches=new Map();
-      for(const roll of oRolls){
-        const key=mcBatchKey(roll);
-        if(!batches.has(key))batches.set(key,[]);
-        batches.get(key).push(roll);
-      }
-      let cumulative=0,printedCents=0,index=0;
-      for(const batch of batches.values()){
-        const first=batch[0],part=outBillAmount(out,ord,batch);
-        cumulative+=part.amt;
-        const cents=Math.round(Number((++index===batches.size?amt:cumulative).toFixed(2))*100);
-        const code=String(first.colorCode||'').trim().replace(/^#+/,'');
-        outDataList.push({
-          date:out.date||'',no:noClean,fab:ord.fab||'',clr:[first.colorNm,code?'#'+code:''].filter(Boolean).join(' '),
-          pcs:part.pcs,kg:part.kg,meter:_byM?part.m.toFixed(2):'',unitPr:part.dispUnitPr,amt:(cents-printedCents)/100,
-          prUnit:_byM?'米':'KG',custNo:custNo,split:true,
-          rm:[first.vatNo?'缸号 '+first.vatNo:'',index===1?rm.join('；'):''].filter(Boolean).join('；')
-        });
-        printedCents=cents;
-      }
+      outDataList.push(...arBatchLines(out,ord,oRolls,amt,feeAmt));
       return;
     }
     outDataList.push({
@@ -12901,6 +12947,7 @@ function printARec(id){
   var returnDataList=getARecReturnRows(r,fgoutsDB,orders,rolls);
   var returnTotal=returnDataList.reduce(function(s,d){return s+(parseFloat(d.amt)||0);},0);
 
+  if(returnDataList.some(d=>d.meter))hasMeter=true;
   // 构建明细行
   var outRows='';
   outDataList.forEach(function(d,idx){
@@ -12921,18 +12968,18 @@ function printARec(id){
       +'</tr>';
   });
   returnDataList.forEach(function(d){
-    var meterTd=hasMeter?'<td style="border:1px solid #FECACA;padding:4px 6px;text-align:center;font-size:10px;color:#DC2626">—</td>':'';
+    var meterTd=hasMeter?'<td style="border:1px solid #FECACA;padding:4px 6px;text-align:center;font-size:10px;color:#DC2626">'+(d.meter?'-'+d.qty.toFixed(2):'—')+'</td>':'';
     outRows+='<tr style="background:#FEF2F2;color:#991B1B">'
       +'<td style="border:1px solid #FECACA;padding:4px 6px;font-size:9.5px;white-space:nowrap">'+esc(d.date)+'</td>'
       +'<td style="border:1px solid #FECACA;padding:4px 6px;font-size:10px">退货扣损：'+esc(d.fab)+'</td>'
       +'<td style="border:1px solid #FECACA;padding:4px 6px;font-size:10px;white-space:nowrap">'+esc(d.clr)+'</td>'
-      +'<td style="border:1px solid #FECACA;padding:4px 6px;text-align:center;font-size:10px">'+(d.pcs||'')+'</td>'
-      +'<td style="border:1px solid #FECACA;padding:4px 6px;text-align:center;font-size:10px;font-weight:700">-'+d.kg.toFixed(1)+'</td>'
+      +'<td style="border:1px solid #FECACA;padding:4px 6px;text-align:center;font-size:10px">'+ (d.pcs?'-'+d.pcs:'')+'</td>'
+      +'<td style="border:1px solid #FECACA;padding:4px 6px;text-align:center;font-size:10px;font-weight:700">'+(d.meter?'—':'-'+d.kg.toFixed(2))+'</td>'
       +meterTd
-      +'<td style="border:1px solid #FECACA;padding:4px 6px;text-align:center;font-size:10px">—</td>'
+      +'<td style="border:1px solid #FECACA;padding:4px 6px;text-align:center;font-size:10px">'+(d.unitPr==='按色计价'?d.unitPr:'¥'+d.unitPr+'/'+d.unit)+'</td>'
       +'<td style="border:1px solid #FECACA;padding:4px 6px;text-align:center;font-family:monospace;font-size:9.5px;color:#DC2626">'+esc((d.no||'').replace(/^[A-Z]+/,''))+'</td>'
       +'<td style="border:1px solid #FECACA;padding:4px 6px;text-align:right;font-weight:700;font-size:10px;color:#DC2626">-¥'+d.amt.toFixed(2)+'</td>'
-      +'<td style="border:1px solid #FECACA;padding:4px 6px;font-size:9px;color:#991B1B">原单 '+esc((d.outNo||'').replace(/^[A-Z]+/,''))+'</td>'
+      +'<td style="border:1px solid #FECACA;padding:4px 6px;font-size:9px;color:#991B1B">原单 '+esc(d.outNo)+'</td>'
       +'<td style="border:1px solid #FECACA;padding:4px 6px;font-size:9.5px;color:#991B1B">'+esc(d.reason)+'</td>'
       +'</tr>';
   });
@@ -12967,6 +13014,7 @@ function printARec(id){
   });
 
   var balance=Math.max(0,grandTotal+totalFee-returnTotal-deductTotal+addTotal-paidTotal);
+  const credit=returnTotal>0?Math.max(0,returnTotal+deductTotal+paidTotal-grandTotal-totalFee-addTotal):0;
   var meterTh=hasMeter?'<th style="border:1px solid #ccc;padding:5px 6px;color:#1e3a8a;text-align:center;font-size:10px;width:55px">米数</th>':'';
 
   // 作废对账单：标题前缀 + 红色对角水印 + 页脚备注，符合企业 ERP 规范
@@ -13055,8 +13103,8 @@ function printARec(id){
       +'</tr>':'')
     // 应收金额
     +'<tr style="background:#1e3a8a">'
-    +'<td colspan="'+(hasMeter?8:7)+'" style="border:1px solid #1e3a8a;padding:6px;text-align:right;color:#fff;font-weight:700;font-size:12px">应收金额</td>'
-    +'<td style="border:1px solid #1e3a8a;padding:6px;text-align:right;color:#FCA5A5;font-weight:800;font-size:14px">¥'+balance.toFixed(2)+'</td>'
+    +'<td colspan="'+(hasMeter?8:7)+'" style="border:1px solid #1e3a8a;padding:6px;text-align:right;color:#fff;font-weight:700;font-size:12px">'+(credit>0.004?'应退客户':'应收金额')+'</td>'
+    +'<td style="border:1px solid #1e3a8a;padding:6px;text-align:right;color:#FCA5A5;font-weight:800;font-size:14px">¥'+(credit>0.004?credit:balance).toFixed(2)+'</td>'
     +'<td colspan="2" style="border:1px solid #1e3a8a;padding:6px"></td>'
     +'</tr>'
     +'</tfoot></table>'
@@ -13444,16 +13492,26 @@ function openARecModal(id){
         return copy;
       });
       // 查找匹配的退货记录（用于红字冲销行）
-      var retForMatched={};
-      (DB.fgreturns||[]).forEach(function(ret){
-        if(!ret.outId||ret.status==='cancelled')return;
-        if(matched.some(function(o){return o.id===ret.outId;})||savedOutIds.indexOf(ret.outId)>=0){
-          if(!retForMatched[ret.outId])retForMatched[ret.outId]=[];
-          retForMatched[ret.outId].push(ret);
+      const retForMatched={},carry=[];
+      const owned=new Set((DB.arecs||[]).filter(a=>a.status!=='voided'&&a.id!==rec?.id).flatMap(a=>a.retIds||[]));
+      for(const ret of DB.fgreturns||[]){
+        if(!returnActive(ret)||owned.has(ret.id))continue;
+        const src=fgouts.find(o=>o.id===ret.outId);
+        if(!src||arOutIsVoided(src)||src.custNm!==cNm)continue;
+        const info=returnInfo(ret),ym=(ret.date||'').slice(0,7);
+        if(info.period){
+          if((rec?.retIds||[]).includes(ret.id)||(!rec&&ym>=mVal&&ym<=mValTo))carry.push([src,ret]);
+        }else if(matched.some(o=>o.id===ret.outId)){
+          (retForMatched[ret.outId]||=[]).push(ret);
         }
-      });
+      }
       outWrap.innerHTML='';
-      if(!matched.length){
+      if(carry.length){
+        const note=document.createElement('div');note.style.cssText='padding:8px;color:#991b1b';
+        note.textContent='跨期退货请单独勾选。原送货单已对账，不重复计费。';
+        outWrap.appendChild(note);
+      }
+      if(!matched.length&&!carry.length){
         var tip=document.createElement('div');tip.style.cssText='padding:12px;text-align:center;color:var(--t3);font-size:11px';tip.textContent='暂无未对账出货记录';outWrap.appendChild(tip);return;
       }
       var selAll=document.createElement('div');selAll.style.cssText='padding:6px 10px;background:#EFF6FF;display:flex;align-items:center;gap:8px;font-size:11px';
@@ -13591,40 +13649,22 @@ function openARecModal(id){
         });
         rateBtn.disabled=!!rec&&['settled','voided'].includes(rec.status);
         tr.cells[6].appendChild(rateBtn);
-        if(retRecs&&retRecs.length){
-          retRecs.forEach(function(retRec){
-            var retTotalKG=retKgTotal(retRec);
-            var retDeductKG=retKgDeduct(retRec)||retTotalKG;
-            if(retDeductKG<=0)return;
-            // 按扣损KG比例计算金额
-            var retAmtVal=0;
-            if(kg>0&&amt>0){retAmtVal=-(retDeductKG/kg)*amt;}
-            var retTr=document.createElement('tr');
-            retTr.style.cssText='background:#FEF2F2;border-bottom:.5px solid #FECACA';
-            var retTd=document.createElement('td');retTd.style.cssText='padding:5px 8px;text-align:center';
-            var retCb=document.createElement('input');retCb.type='checkbox';retCb.className='ar-out-cb ar-ret-cb';
-            retCb.checked=true;retCb.disabled=true;
-            retCb.value='';
-            retCb.dataset.retId=retRec.id||'';
-            retCb.dataset.parentOutId=o.id; // 用于联动父送货单
-            retCb.dataset.kg=(-retDeductKG).toFixed(1);retCb.dataset.amt=retAmtVal.toFixed(2);
-            retTd.appendChild(retCb);
-            retTr.appendChild(retTd);
-            var retNoTd=document.createElement('td');retNoTd.style.cssText='padding:5px 8px;font-size:10px;color:#DC2626;font-weight:600';
-            retNoTd.innerHTML='↩ 退货 <span style="font-family:monospace">'+esc(retRec.no||'')+'</span>';
-            retTr.appendChild(retNoTd);
-            retTr.innerHTML+=
-              '<td style="padding:5px 8px;font-size:10px;color:#991B1B">原单 '+esc(o.no||'')+'</td>'+
-              '<td style="padding:5px 8px;font-size:10px;color:#991B1B">—</td>'+
-              '<td style="padding:5px 8px;font-size:10px;color:#B91C1C">'+esc(retRec.reason||'品质问题')+'</td>'+
-              '<td style="padding:5px 8px;text-align:center;font-size:10px;font-weight:600;color:#DC2626">-'+retDeductKG.toFixed(1)+'</td>'+
-              '<td style="padding:5px 8px;text-align:center;font-size:10px;color:#991B1B">—</td>'+
-              '<td style="padding:5px 8px;text-align:right;font-size:10px;font-weight:600;color:#DC2626">¥'+retAmtVal.toFixed(2)+'</td>'+
-              '<td style="padding:5px 8px;font-size:10px;color:#991B1B">'+esc(retRec.date||'')+'</td>';
-            tbody.appendChild(retTr);
-          });
-        }
+        for(const ret of retRecs||[])appendReturn(o,ret,false);
       });
+      for(const [src,ret] of carry)appendReturn(src,ret,true);
+      function appendReturn(o,t,standalone){
+        const d=returnDetail(t,o,orders.find(x=>x.no===o.ordNo)||{},rolls);
+        if(!(d.qty>0))return;
+        const row=tbody.insertRow();row.style.cssText='background:#FEF2F2;color:#991B1B';
+        const box=document.createElement('input');box.type='checkbox';box.className='ar-ret-cb';
+        box.disabled=!standalone;box.checked=!standalone||!!rec;
+        box.dataset.parentOutId=standalone?'':o.id;box.dataset.retId=t.id;
+        box.dataset.amt=(-d.amt).toFixed(2);box.onchange=calcTotal;
+        row.insertCell().append(box);
+        for(const v of ['退货 '+d.no,'原单 '+o.no,d.fab,d.clr+' '+d.reason,'-'+d.qty.toFixed(2)+d.unit,d.unitPr,'-¥'+d.amt.toFixed(2),d.date]){
+          const cell=row.insertCell();cell.style.padding='5px';cell.textContent=v;
+        }
+      }
       tbl.appendChild(tbody);outWrap.appendChild(tbl);
       // 绑定表头全选联动
       var allCb2=outWrap.querySelector('#ar-all-cb2');
@@ -13668,6 +13708,7 @@ function openARecModal(id){
       var btnRow=document.createElement('div');
       btnRow.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
       function _doSplit(dim){
+        if(carry.length)return alert('本期有独立退货，请先单独对账后再拆分');
         if(Array.from(adjWrap.children).some(row=>row.rateData))return alert('存在调价，请先撤回再拆分');
         var teams=selectedTeams();
         var dimLabel={team:'开发组 / 大货组',ordNo:'订单号',follower:'跟单员',fab:'布类'}[dim];
@@ -13746,7 +13787,7 @@ function openARecModal(id){
             var outIds=grp.outs.map(function(o){return o.id;});
             const t=arecComputeTotals({outIds});
             const totalAmt=t.goods,shipFeeTotal=t.fee,balance=t.balance;
-            const retIds=(DB.fgreturns||[]).filter(r=>r.status!=='cancelled'&&outIds.includes(r.outId)).map(r=>r.id);
+            const retIds=(DB.fgreturns||[]).filter(r=>returnActive(r)&&!returnInfo(r).period&&outIds.includes(r.outId)).map(r=>r.id);
             var arNo='STM'+nowYear+String(maxNo+idx+1).padStart(3,'0');
             var arId='ar_'+Date.now()+'_'+idx;
             var data={
@@ -13907,7 +13948,7 @@ function openARecModal(id){
       document.querySelectorAll('.ar-ret-cb').forEach(function(c){
         var parentId=c.dataset.parentOutId||'';
         var parentCb=parentId?document.querySelector('.ar-out-cb[value="'+parentId+'"]:not(.ar-ret-cb)'):null;
-        if(!parentCb||parentCb.checked){
+        if(parentId?parentCb?.checked:c.checked){
           retDeductTotal+=Math.abs(parseFloat(c.dataset.amt||0));
         }
       });
@@ -13925,7 +13966,7 @@ function openARecModal(id){
       set('deduct',f(deduct));
       set('add',f(shipFee+add));
       set('paid',f(paid));
-      set('balance',f(bal));
+      set('balance',gross-retDeductTotal+shipFee-deduct+add-paid<0?'应退 '+f(retDeductTotal+deduct+paid-gross-shipFee-add):f(bal));
       return arMoney(bal);
     }
     setTimeout(recalcBalance,100);
@@ -14009,9 +14050,20 @@ function openARecModal(id){
       if(!c.dataset.retId)return;
       var parentId=c.dataset.parentOutId||'';
       var parentCb=parentId?document.querySelector('.ar-out-cb[value="'+parentId+'"]:not(.ar-ret-cb)'):null;
-      if(!parentCb||parentCb.checked) selRetIds.push(c.dataset.retId);
+      if(parentId?parentCb?.checked:c.checked) selRetIds.push(c.dataset.retId);
     });
-    if(!selOutIds.length)return alert('请先拉取并勾选送货单，再保存对账单');
+    if(!selOutIds.length&&!selRetIds.length)return alert('请先拉取并勾选送货单或退货单，再保存对账单');
+    for(const rid of selRetIds){
+      const t=(DB.fgreturns||[]).find(x=>x.id===rid);
+      const o=t&&DB.fgouts.find(x=>x.id===t.outId);
+      const ym=(t?.date||'').slice(0,7);
+      if(!returnActive(t)||!o||arOutIsVoided(o)||o.custNm!==custNm||
+         (returnInfo(t).period&&(ym<month||ym>monthTo))||
+         DB.arecs.some(a=>a.status!=='voided'&&a.id!==rec?.id&&(a.retIds||[]).includes(rid)))
+        return alert('退货已对账或资料发生变化，请重新拉取');
+    }
+    const current=getARecReturnRows({outIds:selOutIds,retIds:selRetIds},DB.fgouts,DB.orders,fgRolls());
+    if(current.length!==selRetIds.length||current.some(d=>!Array.from(document.querySelectorAll('.ar-ret-cb')).some(c=>c.dataset.retId===d.id&&c.dataset.amt===(-d.amt).toFixed(2))))return alert('退货明细已变化，请重新拉取核对');
     var gross=0,shipFeeTotal=0,returnTotal=0;
     document.querySelectorAll('.ar-out-cb:checked:not(.ar-ret-cb)').forEach(function(c){
       gross+=parseFloat(c.dataset.amt||0);
@@ -14087,7 +14139,7 @@ function openARecModal(id){
       receiptAccountBank:receiptAccount.bank,
       receiptAccountNo:receiptAccount.no,
       receiptAccountNote:receiptAccount.note,
-      status:balance<=0?'settled':'pending',
+      status:netAmt<0?'pending':balance<=0?'settled':'pending',
       createdDate:rec?rec.createdDate:new Date().toISOString().slice(0,10)
     };
 
@@ -15422,47 +15474,59 @@ function findSpotForColor(ordId,colorNm){
 }
 // 退回布行：客户退回的现货货 → 退回原布行，自动红冲现货采购(布行退款−扣费、成本回冲)
 function openSupplierReturn(gd,onDone){
-  var sp=findSpotForColor(gd.ordId,gd.colorNm);
+  const norm=x=>String(x||'').trim().replace(/^#/,'').toUpperCase();
+  const candidates=(DB.spots||[]).filter(x=>x.ordId===gd.ordId&&!arOutIsVoided(x)).flatMap(sp=>
+    (sp.colors||[]).filter(c=>c.nm===gd.colorNm).map(col=>({sp,col})));
+  const matches=candidates.filter(x=>norm(x.col.code)===norm(gd.colorCode));
+  if(matches.length!==1)return alert('现货采购的颜色和色号未唯一匹配，请核对原采购单，未扣减成本。');
+  const {sp,col}=matches[0];
+  const unit=sp.unit==='米'?'米':'KG',qty=Number(unit==='米'?gd.m:gd.kg)||0;
+  if(!qty)return alert('采购按'+unit+'结算，退货缺少该单位数量，请核对采购单位，不能将米数当公斤。');
+  const snapshot=JSON.stringify(sp);
   if(!sp)return alert('未找到「'+gd.colorNm+'」对应的现货采购单，无法自动退回布行。\n（此功能仅适用于现货调货的货；自产货请走退染厂流程）');
-  var col=(sp.colors||[]).find(function(c){return c.nm===gd.colorNm;});
+
   var net0=_spotColorNet(col,sp.basePr);var unitPr=net0.unitPr;
-  var maxQty=parseFloat(col.actQty)||gd.kg;
+  var maxQty=parseFloat(col.actQty)||0;
   var prevQty=(col.ret&&parseFloat(col.ret.qty))||0;
   var ov=document.createElement('div');ov.className='lite-ov';
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:600;display:flex;align-items:center;justify-content:center;padding:16px';
   var card=document.createElement('div');card.style.cssText='background:#fff;border-radius:12px;max-width:400px;width:100%;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.3);font-size:13px;max-height:90vh;overflow:auto';
   card.innerHTML='<div style="font-size:15px;font-weight:700;color:#DC2626;margin-bottom:4px">↩ 退回布行 — '+esc(gd.colorNm)+'</div>'
-    +'<div style="font-size:11px;color:#94A3B8;margin-bottom:12px;line-height:1.6">关联现货采购 <b style="font-family:monospace">'+esc(sp.no||'')+'</b>（'+esc(sp.stallNm||'')+'）· 单价 <b>¥'+unitPr.toFixed(2)+'</b>。客户退回 '+gd.kg.toFixed(1)+'KG，现退回布行红冲。'+(prevQty>0?'<br><span style="color:#B45309">该色已退过 '+prevQty+'KG，本次将累加。</span>':'')+'</div>';
+    +'<div style="font-size:11px;color:#94A3B8;margin-bottom:12px;line-height:1.6">关联现货采购 <b style="font-family:monospace">'+esc(sp.no||'')+'</b>（'+esc(sp.stallNm||'')+'）· 单价 <b>¥'+unitPr.toFixed(2)+'</b>。客户退回 '+qty.toFixed(2)+unit+'，现退回布行红冲。'+(prevQty>0?'<br><span style="color:#B45309">该色已退过 '+prevQty+unit+'，本次将累加。</span>':'')+'</div>';
   function field(label,el,hint){var w=document.createElement('div');w.style.cssText='margin-bottom:10px';var l=document.createElement('div');l.style.cssText='font-size:11px;color:#475569;font-weight:600;margin-bottom:3px';l.textContent=label;w.appendChild(l);w.appendChild(el);if(hint){var h=document.createElement('div');h.style.cssText='font-size:10px;color:#94A3B8;margin-top:2px';h.textContent=hint;w.appendChild(h);}return w;}
   function ip(val,ph,type){var i=document.createElement('input');i.type=type||'number';i.value=(val==null?'':val);i.placeholder=ph||'';i.style.cssText='width:100%;padding:7px 9px;border:1.5px solid #E2E8F0;border-radius:7px;font-size:13px;box-sizing:border-box';return i;}
-  var qtyI=ip(Math.min(gd.kg,Math.max(0,maxQty-prevQty)),'退货重量');
-  var feeI=ip('','元/KG');
+  var qtyI=ip(Number(qty.toFixed(2)),'退货数量');qtyI.readOnly=true;
+  var feeI=ip('','元/'+unit+'');
   var reasonI=ip(gd.reason?('客户退回('+gd.reason+')转退布行'):'客户退回转退布行','','text');
   var preview=document.createElement('div');preview.style.cssText='background:#FEF2F2;border-radius:8px;padding:10px 12px;margin:4px 0 12px;font-size:12px;line-height:1.8';
   function calc(){
     var q=parseFloat(qtyI.value)||0;var fr=parseFloat(feeI.value)||0;var fee=q*fr;var refund=Math.max(0,q*unitPr-fee);
-    preview.innerHTML='退货重量：<b>'+q+' KG</b>　扣费：<b>¥'+fr+'/KG</b><br>布行退款：<b style="color:#16A34A">¥'+refund.toFixed(2)+'</b>（已扣费）<br>我方承担费用：<b style="color:#DC2626">¥'+fee.toFixed(2)+'</b>（计入成本，毛利红冲）';
+    preview.innerHTML='退货数量：<b>'+q+' '+unit+'</b>　扣费：<b>¥'+fr+'/'+unit+'</b><br>布行退款：<b style="color:#16A34A">¥'+refund.toFixed(2)+'</b>（已扣费）<br>我方承担费用：<b style="color:#DC2626">¥'+fee.toFixed(2)+'</b>（计入成本，毛利红冲）';
   }
   qtyI.oninput=calc;feeI.oninput=calc;
-  card.appendChild(field('退货重量 (KG)',qtyI));
-  card.appendChild(field('退货扣费 (元/KG · 我方承担)',feeI,'布行从退款中扣的费用，无扣费填0。'));
+  card.appendChild(field('退货数量 ('+unit+')',qtyI));
+  card.appendChild(field('退货扣费 (元/'+unit+' · 我方承担)',feeI,'布行从退款中扣的费用，无扣费填0。'));
   card.appendChild(field('备注 / 扣费说明',reasonI));
   card.appendChild(preview);calc();
   var btns=document.createElement('div');btns.style.cssText='display:flex;gap:8px;justify-content:flex-end';
   function close(){ov.remove();}
   btns.appendChild(mkBtn('取消','btn bsm bs',close));
   btns.appendChild(mkBtn('确认退回布行','btn bp',function(){
-    var q=parseFloat(qtyI.value)||0;if(!(q>0))return alert('请填写退货重量');
+    var q=parseFloat(qtyI.value)||0;if(!(q>0))return alert('请填写退货数量');
     var fr=parseFloat(feeI.value)||0;
+    if(q+prevQty>maxQty+0.00001||fr<0||fr>unitPr||unitPr<=0)return alert('请核对采购数量、单价和扣费，未冲减成本');
+    if(prevQty&&fr!==_retFeeRate(col.ret))return alert('前次退货扣费率不同，不能覆盖历史扣费');
+    if(snapshot!==JSON.stringify(DB.spots.find(x=>x.id===sp.id))||gd.rollIds.some(id=>!fgRolls().some(x=>x.id===id&&x.status==='returned'&&x.retId===gd.retId)))return alert('采购或退货已变化，请重新打开');
+    if(!confirm('确认供应商已收货并同意退款 '+(q*(unitPr-fr)).toFixed(2)+' 元？'))return;
     var newQty=Math.min(maxQty,prevQty+q);
-    col.ret={qty:newQty,date:tod(),feeRate:fr,reason:reasonI.value||''};
+    col.ret={qty:newQty,date:fgLocalDate(),feeRate:fr,reason:reasonI.value||''};
     var n=_spotColorNet(col,sp.basePr);
     col.ret.refund=Number(n.refund.toFixed(2));col.ret.fee=Number(n.fee.toFixed(2));
     _spotRecalcTotal(sp);
     var sps=DB.spots;var idx=sps.findIndex(function(x){return x.id===sp.id;});if(idx>=0)sps[idx]=sp;DB.spots=sps;
-    logAction('退回布行','现货采购',sp.no,(sp.stallNm||'')+' '+gd.colorNm+' 退'+q+'KG 退款¥'+col.ret.refund);
+    logAction('退回布行','现货采购',sp.no,(sp.stallNm||'')+' '+gd.colorNm+' 退'+q+unit+' 退款¥'+col.ret.refund);
     close();
-    if(onDone)onDone({qty:q,refund:col.ret.refund,fee:col.ret.fee,reason:reasonI.value||'',spNo:sp.no,stallNm:sp.stallNm||''});
+    if(onDone)onDone({qty:q,refund:q*(unitPr-fr),fee:q*fr,reason:reasonI.value||'',spNo:sp.no,stallNm:sp.stallNm||''});
   }));
   card.appendChild(btns);
   ov.appendChild(card);ov.onmousedown=function(e){if(e.target===ov)close();};
@@ -17035,7 +17099,7 @@ function pgFGStock(){
 
     // ── 过滤 ──
     var _fgq=(window._fgoutSrch||'').trim().toLowerCase();
-    var retByOutId={};(DB.fgreturns||[]).forEach(function(ret){if(ret.outId&&ret.status!=='cancelled'){if(!retByOutId[ret.outId])retByOutId[ret.outId]=[];retByOutId[ret.outId].push(ret);}});
+    var retByOutId={};(DB.fgreturns||[]).forEach(function(ret){if(ret.outId&&returnActive(ret)){if(!retByOutId[ret.outId])retByOutId[ret.outId]=[];retByOutId[ret.outId].push(ret);}});
     var byRollId=new Map(rolls.map(function(r){return [r.id,r];}));
     var outRolls=new Map(),outTotals=new Map();
     var filteredOuts=fgouts.filter(function(r){
@@ -17320,11 +17384,11 @@ function pgFGStock(){
       var retReasonMap={};(DB.fgreturns||[]).forEach(function(ret){if(ret.id&&ret.reason)retReasonMap[ret.id]=ret.reason;});
       var retGroup={};
       returnedRolls.forEach(function(r){
-        var vk=(r.vatNo||'—')+'|'+(r.retId||'');
+        var vk=JSON.stringify([r.vatNo,r.retId,r.colorNm,r.colorCode]);
         if(!retGroup[vk]){
           var ord2=orders.find(function(x){return x.id===r.ordId;})||{};
           var clrObj2=(ord2.colors||[]).find(function(c){return c.nm===r.colorNm;})||{};
-          retGroup[vk]={vatNo:r.vatNo||'—',ordNo:r.ordNo,ordId:r.ordId,custNm:r.custNm||ord2.custNm||'',colorNm:r.colorNm,colorCode:clrObj2.code||r.colorCode||'',cnt:0,kg:0,m:0,rollIds:[],reason:retReasonMap[r.retId]||'',retId:r.retId||''};
+          retGroup[vk]={vatNo:r.vatNo||'—',ordNo:r.ordNo,ordId:r.ordId,custNm:r.custNm||ord2.custNm||'',colorNm:r.colorNm,colorCode:r.colorCode||clrObj2.code||'',cnt:0,kg:0,m:0,rollIds:[],reason:retReasonMap[r.retId]||'',retId:r.retId||''};
         }
         if(!retGroup[vk].reason&&r.retId)retGroup[vk].reason=retReasonMap[r.retId]||'';
         retGroup[vk].cnt++;
@@ -17374,7 +17438,7 @@ function pgFGStock(){
           if(gd.retId){
             var fgrets=DB.fgreturns||[];
             var fr=fgrets.find(function(x){return x.id===gd.retId;});
-            if(fr){fr.status=retStatus;fr.resolvedAt=now;if(retExt)Object.assign(fr,retExt);}
+            if(fr){fr.status=allR.some(x=>x.retId===gd.retId&&x.status==='returned')?'pending':retStatus;fr.resolvedAt=now;if(retExt)Object.assign(fr,retExt);}
             DB.fgreturns=fgrets;
           }
         }
@@ -17447,7 +17511,7 @@ function pgFGStock(){
     }else{
       var rwrap=document.createElement('div');rwrap.style.cssText='overflow:auto;max-height:calc(100vh - 320px)';
       var rtbl=document.createElement('table');rtbl.style.cssText='width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px';
-      var rcols=[['退货单号',100],['日期',88],['原送货单',100],['客户',110],['订单号',100],['退货原因',90],['回仓KG',65],['扣损KG',65],['处理结果',80],['备注',90],['操作',65]];
+      var rcols=[['退货单号',100],['日期',88],['原送货单',100],['客户',110],['订单号',100],['退货原因',90],['退回数量',85],['扣减数量',85],['处理结果',80],['备注',90],['操作',65]];
       var rthead=document.createElement('thead');
       var rthRow=document.createElement('tr');
       rcols.forEach(function(col){
@@ -17473,8 +17537,8 @@ function pgFGStock(){
         tr.appendChild(mkRTd(esc(ret.custNm||''),'font-weight:600'));
         tr.appendChild(mkRTd(esc(ret.ordNo||''),'font-family:monospace'));
         tr.appendChild(mkRTd(esc(ret.reason||''),'color:#B91C1C'));
-        tr.appendChild(mkRTd(retKgTotal(ret).toFixed(1),'text-align:center;font-weight:600;color:#D97706'));
-        tr.appendChild(mkRTd(retKgDeduct(ret).toFixed(1),'text-align:center;font-weight:700;color:#DC2626'));
+        tr.appendChild(mkRTd(returnInfo(ret).meter?fgRolls().filter(x=>(ret.rollIds||[]).includes(x.id)).reduce((n,x)=>n+(+x.m||0),0).toFixed(2)+'米':retKgTotal(ret).toFixed(1)+'KG','text-align:center;font-weight:600;color:#D97706'));
+        tr.appendChild(mkRTd(retKgDeduct(ret).toFixed(2)+(returnInfo(ret).meter?'米':'KG'),'text-align:center;font-weight:700;color:#DC2626'));
         // 处理结果状态
         var retStatusMap={pending:'⏳ 待处理',restored:'✅ 已恢复在库',repaired:'🔧 已回修入库',deducted:'✂ 已扣损报废',returned_supplier:'↩ 已退回布行',voided:'🚫 已作废'};
         var retStatusStyle={pending:'color:#D97706;font-weight:700',restored:'color:#059669;font-weight:700',repaired:'color:#2563EB;font-weight:700',deducted:'color:#DC2626;font-weight:700',returned_supplier:'color:#EA580C;font-weight:700',voided:'color:#6b7280;font-weight:700'};
@@ -17530,6 +17594,11 @@ function openFGReturn(outId){
   var allRolls=fgRolls();
   var outRolls=allRolls.filter(function(x){return (r.rollIds||[]).indexOf(x.id)>=0;});
   if(!outRolls.length)return alert('该出货记录没有疋数据');
+  if(arOutIsVoided(r))return alert('送货单已作废');
+  const ord=DB.orders.find(x=>x.no===r.ordNo)||{};
+  const meter=mcUnit(ord)==='米',unit=mcUnit(ord);
+  const linked=()=>(DB.arecs||[]).find(a=>a.status!=='voided'&&(a.outIds||[]).includes(r.id));
+  const ar=linked(),arSnapshot=JSON.stringify(ar),locked=ar&&(['settled','confirmed'].includes(ar.status)||Number(ar.paidTotal)>0);
   var totKG=outRolls.reduce(function(s,x){return s+(parseFloat(x.kg)||0);},0);
   var modal=buildModal('退货处理 — '+(r.no||''),'mxl',function(body){
     // 出货摘要
@@ -17537,21 +17606,29 @@ function openFGReturn(outId){
     sum.style.cssText='background:#FEF3C7;border:1px solid #FDE68A;border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:12px;line-height:1.8;color:#92400E';
     sum.innerHTML='<b>送货单：</b>'+esc(r.no||'')+'　<b>日期：</b>'+esc(r.date||'')+'<br><b>客户：</b>'+esc(r.custNm||'')+'　<b>订单：</b>'+esc(r.ordNo||'');
     body.appendChild(sum);
+    const date=mkInput('fgret-date',fgLocalDate(),'','date');
+    date.min=r.date||'';
+    body.appendChild(fv('实际退货日期',date));
+    if(ar){
+      const mode=mkSelect('fgret-mode',[{v:'original',l:'原账单未确认 · 追加到 '+ar.no},{v:'period',l:'原账单已确认 · 在退货月份另行对账'}],locked?'period':'original');
+      mode.disabled=!!locked;
+      body.appendChild(fv('退货扣款归属（已收款的原单不变）',mode));
+    }
     // 退货原因
     var reasonWrap=document.createElement('div');reasonWrap.style.cssText='margin-bottom:10px';
     reasonWrap.appendChild(fv('退货原因',mkInput('fgret-reason','品质问题','如：品质问题、客户拒收等','text')));
     body.appendChild(reasonWrap);
-    // 协商扣损KG（用于对账自动扣减）
+    // 协商扣减数量（用于对账自动扣减）
     var deductWrap=document.createElement('div');deductWrap.style.cssText='margin-bottom:10px;display:flex;align-items:center;gap:8px;background:#FFF8E1;border:1px solid #FDE68A;border-radius:6px;padding:8px 10px';
     deductWrap.innerHTML='<span style="font-size:11px;font-weight:700;color:#92400E">对账扣损</span>';
-    var deductKGInp=document.createElement('input');deductKGInp.type='number';deductKGInp.step='0.1';deductKGInp.min='0';
+    var deductKGInp=document.createElement('input');deductKGInp.type='number';deductKGInp.step='0.01';deductKGInp.min='0';
     deductKGInp.id='fgret-deduct-kg';
     deductKGInp.style.cssText='width:130px;flex:none;padding:5px 8px;border:1.5px solid #FDE68A;border-radius:6px;font-size:12px;font-weight:600;color:#92400E;background:#fff;outline:none;text-align:right';
     var deductUnit=document.createElement('span');deductUnit.style.cssText='font-size:11px;color:#92400E;font-weight:500';
-    deductUnit.textContent='KG';
+    deductUnit.textContent=unit;
     deductWrap.appendChild(deductKGInp);deductWrap.appendChild(deductUnit);
     var deductTip=document.createElement('span');deductTip.style.cssText='font-size:10.5px;color:#B45309;margin-left:auto';
-    deductTip.textContent='与客户协商的扣减重量，对账时自动抵扣';
+    deductTip.textContent='与客户协商的扣减数量，对账时自动抵扣';
     deductWrap.appendChild(deductTip);
     body.appendChild(deductWrap);
     // 备注
@@ -17560,7 +17637,7 @@ function openFGReturn(outId){
     body.appendChild(rmWrap);
     // 疋列表（全选 + 逐条勾选）
     var selAllWrap=document.createElement('div');selAllWrap.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:6px;padding:6px 10px;background:#F8FAFC;border-radius:6px;border:1px solid #E2E8F0';
-    var selAllCb=document.createElement('input');selAllCb.type='checkbox';selAllCb.checked=true;
+    var selAllCb=document.createElement('input');selAllCb.type='checkbox';selAllCb.checked=r.rm!=='多色合并送货单';
     selAllCb.style.cssText='width:16px;height:16px;accent-color:#DC2626;cursor:pointer';
     selAllWrap.appendChild(selAllCb);
     selAllWrap.appendChild(document.createTextNode('全选 — 退回以下疋料'));
@@ -17573,7 +17650,7 @@ function openFGReturn(outId){
     outRolls.forEach(function(rl,idx){
       var row=document.createElement('div');
       row.style.cssText='display:flex;align-items:center;gap:6px;padding:5px 10px;border-bottom:1px solid #F1F5F9;font-size:11.5px'+(idx%2===0?';background:#FAFBFC':'');
-      var cb=document.createElement('input');cb.type='checkbox';cb.checked=true;
+      var cb=document.createElement('input');cb.type='checkbox';cb.checked=selAllCb.checked;
       cb.className='fgret-roll-cb';
       cb.style.cssText='width:15px;height:15px;accent-color:#DC2626;cursor:pointer';
       cb.dataset.kg=rl.kg||'0';
@@ -17596,29 +17673,30 @@ function openFGReturn(outId){
     function updateStat(){
       var n=0,kg=0,m=0;
       rollCbs.forEach(function(cb){if(cb.checked){n++;kg+=parseFloat(cb.dataset.kg||0);m+=parseFloat(cb.dataset.m||0);}});
+      selAllCb.checked=n===rollCbs.length;selAllCb.indeterminate=n>0&&n<rollCbs.length;
       var qtyHtml='<b>'+(kg>0?kg.toFixed(1)+'</b> KG':'')+(kg===0&&m>0?m.toFixed(1)+'</b> 米':'')+(kg>0&&m>0?' / <b>'+m.toFixed(1)+'</b>M':'')+(kg===0&&m===0?'0</b>':'');
       stat.innerHTML='已选 <b>'+n+'</b> 匹，约 '+qtyHtml;
       rollCount.textContent='（共 '+outRolls.length+' 匹）';
-      if(deductKGInp&&!deductKGInp._userSet){deductKGInp.value=(kg>0?kg:m).toFixed(1);}
+      if(deductKGInp&&!deductKGInp._userSet){deductKGInp.value=(meter?m:kg).toFixed(2);}
     }
     updateStat();
     rollCbs.forEach(function(cb){cb.onchange=updateStat;});
     selAllCb.onchange=function(){rollCbs.forEach(function(cb){cb.checked=selAllCb.checked;});updateStat();};
-    // 扣损KG输入框：用户手动修改后标记_userSet，不再自动跟随
+    // 扣减数量输入框：用户手动修改后标记_userSet，不再自动跟随
     deductKGInp._userSet=false;
     deductKGInp.oninput=function(){this._userSet=true;};
     // 提示
     var tip=document.createElement('div');
     tip.style.cssText='font-size:11px;color:#92400E;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:8px 10px;line-height:1.7;margin-bottom:6px';
     tip.innerHTML='<b>两种用法：</b><br>'
-      +'① <b>退货</b>：勾选疋料 → 实物回仓(B级) + 扣损KG自动抵扣对账<br>'
-      +'② <b>纯扣损</b>：不勾疋料，仅填扣损KG → 只抵扣对账，不回仓';
+      +'① <b>退货</b>：勾选疋料 → 进入退货待处理，可退回布行 + 扣减数量自动抵扣对账<br>'
+      +'② <b>纯扣损</b>：不勾疋料，仅填扣减数量 → 只抵扣对账，不回仓';
     body.appendChild(tip);
     // 一键纯扣损：取消所有疋料勾选，避免误动库存（货不退回时用）
     var pureBtn=mkBtn('&#127991; 切到纯扣损（货不退回 · 一键取消全部勾选）','btn',function(){
       selAllCb.checked=false;
       rollCbs.forEach(function(cb){cb.checked=false;});
-      if(deductKGInp)deductKGInp._userSet=true;
+      if(deductKGInp){deductKGInp._userSet=true;deductKGInp.value='';}
       updateStat();
       if(deductKGInp)deductKGInp.focus();
     });
@@ -17637,13 +17715,26 @@ function openFGReturn(outId){
       var cbs=document.querySelectorAll('.fgret-roll-cb');
       if(cbs[i]&&cbs[i].checked){selRollIds.push(rl.id);selRolls.push(rl);}
     });
-    // 允许两种场景：选了疋退货，或纯扣损（不选疋但有扣损KG）
-    if(!selRollIds.length&&deductKG<=0)return alert('请选择退货疋料，或填写扣损KG');
+    // 允许两种场景：选了疋退货，或纯扣损（不选疋但有扣减数量）
+    if(!selRollIds.length&&deductKG<=0)return alert('请选择退货疋料，或填写扣减数量');
+    const date=document.getElementById('fgret-date').value;
+    const period=document.getElementById('fgret-mode')?.value==='period';
+    if(!date||date<r.date)return alert('请核对退货日期，不能早于出货日期');
+    if(arSnapshot!==JSON.stringify(linked())||locked&&!period)return alert('对账单已变化，请重新打开');
+    if((DB.fgreturns||[]).some(t=>returnActive(t)&&t.outId===r.id))return alert('本送货单已登记退货，请先核对原退货单');
+    const max=(selRolls.length?selRolls:outRolls).reduce((n,x)=>n+mcQty(ord,x),0);
+    if(!(deductKG>0)||deductKG>Number(max.toFixed(2)))return alert('请核对扣减数量，不得超过所选数量 '+max.toFixed(2)+unit);
+    if(!selRolls.length&&new Set(outRolls.map(x=>orderColorExtra(ord,x.colorNm,x.colorCode))).size>1)return alert('多种单价请按颜色在对账单登记扣减');
+    if(selRolls.some(x=>x.status!=='out'||(x.outId&&x.outId!==r.id)))return alert('疋状态已变化，请重新核对出货记录');
+    const live=fgRolls();
+    if(arOutIsVoided(r)||selRolls.some(x=>!live.some(y=>y.id===x.id&&y.status==='out'&&y.outId===x.outId&&mcQty(ord,y)===mcQty(ord,x))))return alert('出货明细已变化，请重新打开');
+    const preview=returnDetail({id:'ret2_'+(meter?'m':'k')+'_original_',rollIds:selRollIds,deductKG},r,ord,allRolls);
+    if(!confirm('确认 '+date+' '+preview.clr+' '+(selRolls.length?'退货 '+selRolls.length+' 疋':'纯扣损')+'，扣减 '+deductKG+unit+' / ¥'+preview.amt.toFixed(2)+'？'+(period?'将在退货月份另行对账。':'保留原出货并追加红字。')))return;
     // 创建退货记录
     var ret={
-      id:'ret_'+Date.now(),
+      id:'ret2_'+(meter?'m':'k')+'_'+(period?'period':'original')+'_'+Date.now(),
       no:fgReturnNo(),
-      date:new Date().toISOString().slice(0,10),
+      date:date,
       outId:r.id,outNo:r.no,
       ordId:r.ordId,ordNo:r.ordNo,custNm:r.custNm,
       reason:reason?reason.value:'品质问题',
@@ -17667,7 +17758,7 @@ function openFGReturn(outId){
     list.push(ret);
     DB.fgreturns=list;
     // 反馈：先显示Toast，延迟关闭确保用户看到
-    showToast((selRollIds.length?'✅ 退货完成':'✅ 扣损已记录')+' — '+ret.no+(selRollIds.length?'，共 '+selRollIds.length+' 匹回仓':''),'success');
+    showToast((selRollIds.length?'✅ 退货完成':'✅ 扣损已记录')+' — '+ret.no+(selRollIds.length?'，共 '+selRollIds.length+' 匹待处理':''),'success');
     var saveBtn=document.querySelector('.mo .btn.bp');
     if(saveBtn){saveBtn.disabled=true;saveBtn.textContent='✓ 已完成';}
     setTimeout(function(){cm();pgFGStock();},800);
@@ -19357,7 +19448,7 @@ function printFGOut(outId){
   if(!rolls.length)return alert('未找到出货匹数据');
 
   var o=(DB.orders||[]).find(function(x){return x.id===out.ordId;})||{};
-  if(out.rm==='多色合并送货单'&&!arOutIsVoided(out)&&o.id&&rolls.every(r=>mcQty(o,r)>0))return printMultiColorSheet(o,out.no,rolls,out.date,false);
+  if(out.rm==='多色合并送货单'&&!arOutIsVoided(out)&&o.id&&rolls.every(r=>mcQty(o,r)>0))return printMultiColorSheet(o,out.no,rolls,out.date,false,out);
   var totKG=rolls.reduce(function(s,r){return s+(parseFloat(r.kg)||0);},0);
   var totM=rolls.reduce(function(s,r){return s+(parseFloat(r.m)||0);},0);
   var hasKG=totKG>0, hasM=totM>0;
@@ -19495,14 +19586,7 @@ function printFGOut(outId){
   if(approxM)totParts.push('约 '+esc(approxM)+' 米左右');
   if(out.dlvNo)totParts.push('客户单号：'+esc(out.dlvNo));
   // 该送货单关联的退货/扣损，打印在合计栏下方，便于时间久了核对（送货单本身数量不变）
-  var _shipRets=(DB.fgreturns||[]).filter(function(x){return x&&x.outId===out.id&&x.status!=='cancelled';});
-  var _retNote='';
-  if(_shipRets.length){
-    var _dedKg=_shipRets.reduce(function(s,x){return s+((typeof retKgDeduct==='function'?retKgDeduct(x):parseFloat(x.deductKG)||parseFloat(x.deductKg)||0))||0;},0);
-    var _hasPhys=_shipRets.some(function(x){return (x.rollIds||[]).length>0||x.status==='completed';});
-    if(_dedKg>0)_retNote='<div style="margin-top:5px;padding:5px 10px;background:#FFFBEB;border:1px dashed #FCD34D;border-radius:4px;font-size:10px;color:#B45309;font-weight:700">'
-      +(_hasPhys?'※ 本单已退货/扣损 ':'※ 本单已扣损 ')+_dedKg.toFixed(1)+' KG（对账已抵扣，实收以对账单为准）</div>';
-  }
+  var _retNote=typeof returnNote==='function'?returnNote(out,o,rolls):'';
   var totBar='<div class="tot-bar"><span style="color:#888;font-size:9px;letter-spacing:.5px;margin-right:10px">TOTAL</span>'+totParts.join('　')+'</div>'+_retNote;
 
   var html='<!DOCTYPE html><html><head><meta charset="UTF-8">'+
@@ -19640,6 +19724,8 @@ function printFGReturn(retId){
   var allRolls=fgRolls();
   var rolls=allRolls.filter(function(r){return (ret.rollIds||[]).indexOf(r.id)>=0;});
   var totKG=rolls.reduce(function(s,r){return s+(parseFloat(r.kg)||0);},0);
+  const meter=returnInfo(ret).meter,unit=meter?'米':'KG',places=meter?2:1;
+  if(meter)totKG=rolls.reduce((n,x)=>n+(Number(x.m)||0),0);
   var hasRolls=rolls.length>0;
   var rawNo=(ret.no||'').replace(/^[A-Z]*/,'');
   var shNo=rawNo.length>8?rawNo.slice(-8):rawNo.padStart(8,'0');
@@ -19669,7 +19755,7 @@ function printFGReturn(retId){
 
   var th='<thead><tr>';
   for(var c=0;c<3;c++){
-    th+='<th style="width:38px">编号</th><th>疋号</th><th style="width:66px">重量(KG)</th>';
+    th+='<th style="width:38px">编号</th><th>疋号</th><th style="width:66px">'+(meter?'长度(米)':'重量(KG)')+'</th>';
     if(c<2)th+='<th class="gap"></th>';
   }
   th+='</tr></thead>';
@@ -19682,7 +19768,7 @@ function printFGReturn(retId){
       if(cell){
         tb+='<td>'+cell.idx+'</td>'
           +'<td style="font-family:monospace">'+esc(cell.r.rollNo||'')+'</td>'
-          +'<td style="font-weight:600;text-align:right;padding-right:6px">'+(parseFloat(cell.r.kg).toFixed(1)||'')+'</td>';
+          +'<td style="font-weight:600;text-align:right;padding-right:6px">'+((Number(meter?cell.r.m:cell.r.kg)||0).toFixed(places)||'')+'</td>';
       }else{
         tb+='<td></td><td></td><td></td>';
       }
@@ -19694,8 +19780,8 @@ function printFGReturn(retId){
   var rollsTable=hasRolls?'<table class="rolls">'+th+tb+'</table>':'<div style="text-align:center;padding:24px;color:#999;font-size:11px">（纯扣损，无实物退回）</div>';
 
   var totParts=['合计：<strong>'+rolls.length+'</strong> 匹'];
-  if(hasRolls)totParts.push('<strong>'+totKG.toFixed(1)+'</strong> KG');
-  totParts.push('扣损：<strong style="color:#DC2626">'+retKgDeduct(ret).toFixed(1)+'</strong> KG');
+  if(hasRolls)totParts.push('<strong>'+totKG.toFixed(places)+'</strong> '+unit);
+  totParts.push('扣损：<strong style="color:#DC2626">'+retKgDeduct(ret).toFixed(places)+'</strong> '+unit);
   var totBar='<div class="tot-bar"><span style="color:#888;font-size:9px;letter-spacing:.5px;margin-right:10px">TOTAL</span>'+totParts.join('　')+'</div>';
 
   var html='<!DOCTYPE html><html><head><meta charset="UTF-8">'+
@@ -19789,8 +19875,8 @@ function printFGReturn(retId){
     '<div class="tot-bar">'+
       '<span style="color:#888;font-size:9px;letter-spacing:.5px;margin-right:10px">TOTAL</span>'+
       '<span>合计：<strong>'+rolls.length+'</strong> 匹'+
-      (hasRolls?'　<strong>'+totKG.toFixed(1)+'</strong> KG':'')+
-      '　扣损：<strong style="color:#DC2626">'+retKgDeduct(ret).toFixed(1)+'</strong> KG'+
+      (hasRolls?'　<strong>'+totKG.toFixed(places)+'</strong> '+unit:'')+
+      '　扣损：<strong style="color:#DC2626">'+retKgDeduct(ret).toFixed(places)+'</strong> '+unit+
       '</span>'+
     '</div>'+
 

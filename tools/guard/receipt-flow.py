@@ -103,6 +103,55 @@ with sync_playwright() as pw:
     assert len(lines)==8 and lines[0][2]=='浅粉色' and [r[3] for r in lines]==['27','3','7','4','2','3','3','2'],lines
     assert [r[2] for r in lines[1:3]]==['大红 #C63','大红 #C28'] and [r[5] for r in lines[-2:]]==['331.00','203.00']
     assert sum(float(r[8][1:]) for r in lines)==39540 and e("_prints.at(-1).includes('39540.00')&&arecComputeTotals(DB.arecs[0]).balance===39540")
+    e("""()=>{DB.fgouts=DB.fgouts.map(x=>({...x,custNm:'模拟客户',ordId:'order-A',date:'2026-12-31'}));
+      DB.arecs=[{...DB.arecs[0],month:'2026-12',custNm:'模拟客户',status:'pending'}];
+      DB.spots=[{id:'sp',ordId:'order-A',basePr:6.2,unit:'米',colors:[{nm:'粉红',code:'C47',actQty:208}]}];
+      saveFgRolls(fgRolls().map((x,i)=>({...x,m:x.colorCode==='C47'?(i===41?103:105):x.m,ordId:'order-A',ordNo:'G20260719',status:'out',outId:i<27?'DH20260144':'DH20260145'})));
+      openFGReturn('DH20260145')}""")
+    p.set_default_timeout(3000)
+    def choose47():
+        p.fill('#fgret-date','2027-01-03')
+        e("document.querySelectorAll('.fgret-roll-cb').forEach(c=>{if(c.parentNode.textContent.includes('C47')!==c.checked)c.click()})")
+        assert p.input_value('#fgret-deduct-kg')=='208.00'
+        p.locator('#ov .mf .bp').last.click()
+        p.wait_for_timeout(920)
+    choose47()
+    assert e("arecComputeTotals(DB.arecs[0]).balance===37980"),(dialogs,errors)
+    assert e("""()=>{const ord={...DB.orders[0],colors:[{nm:'粉红',code:'C12',extraPr:5},{nm:'粉红',code:'C47',extraPr:1}]};
+        const d=returnDetail(DB.fgreturns[0],DB.fgouts[1],ord,fgRolls());
+        return d.amt===1768&&d.unitPr===8.5}""")
+    e("printARec('stm')")
+    assert e("['2027-01-03','-208.00','-2</td>','-¥1560.00','37980.00','39540.00','粉红 #C47','原单 DH20260145'].every(x=>_prints.at(-1).includes(x))")
+    e("printFGOut('DH20260145')")
+    assert e("_prints.at(-1).includes('2551.00 米')&&_prints.at(-1).includes('2027-01-03')")
+    e("printFGReturn(DB.fgreturns[0].id)")
+    assert e("_prints.at(-1).includes('103.00')&&_prints.at(-1).includes('105.00')")
+    e("window._fgTab='returned';pgFGStock()")
+    p.get_by_text('↩ 退回布行',exact=True).last.click()
+    assert '1289.60' in p.inner_text('.lite-ov')
+    p.get_by_text('确认退回布行',exact=True).last.click()
+    assert e("DB.spots[0].totalAmt===0&&fgRolls().filter(x=>x.status==='returned_to_supplier').length===2&&arecComputeTotals(DB.arecs[0]).balance===37980"),(dialogs,errors)
+    e("pgARec();openARecModal('stm')")
+    p.wait_for_timeout(350)
+    assert '37980.00' in p.inner_text('#ar-calc-balance'),(dialogs,errors,p.inner_text('#ar-calc-balance'))
+    e("""()=>{cm();DB.fgreturns=[];saveFgRolls(fgRolls().map(x=>({...x,status:'out'})));
+      DB.arecs=[{...DB.arecs[0],status:'settled',paidTotal:39540}];openFGReturn('DH20260145')}""")
+    assert p.is_disabled('#fgret-mode') and p.input_value('#fgret-mode')=='period'
+    choose47()
+    assert e("arecComputeTotals(DB.arecs[0]).returnTotal===0")
+    def nextmonth():
+        e("cm();pgARec();openARecModal()")
+        p.select_option('#ar-cust','模拟客户');p.fill('#ar-month','2027-01')
+        p.get_by_text('拉取未对账出货记录',exact=False).last.click()
+    nextmonth()
+    p.check('.ar-ret-cb')
+    p.locator('#ov .mf .bp').last.click()
+    assert e("DB.arecs.length===2&&arecComputeTotals(DB.arecs[1]).billable===-1560"),(dialogs,errors)
+    e("printARec(DB.arecs[1].id)")
+    assert e("_prints.at(-1).includes('应退客户')&&_prints.at(-1).includes('-208.00')")
+    nextmonth()
+    assert not p.locator('.ar-ret-cb').count() and not errors,errors
+    print('PASS C47 statement, return, supplier credit, closed period and duplicate prevention')
     print('PASS mixed ordinary and multi-batch statement 51 rolls 39540.00')
     print('PASS receipt batch and vat split, preview, shipment and meter reprint')
     p.close();dialogs.clear();p=fresh();e=p.evaluate

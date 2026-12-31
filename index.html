@@ -12867,6 +12867,30 @@ function printARec(id){
       feeDetails.push(noClean);
       rm.push((feeNm.trim()||'附加费')+'¥'+feeAmt.toFixed(2));
     }
+    // 只拆打印行。货款和附加费仍按送货单计一次，分行尾差按累计金额取整。
+    if(out.rm==='多色合并送货单'&&oRolls.length){
+      const batches=new Map();
+      for(const roll of oRolls){
+        const key=mcBatchKey(roll);
+        if(!batches.has(key))batches.set(key,[]);
+        batches.get(key).push(roll);
+      }
+      let cumulative=0,printedCents=0,index=0;
+      for(const batch of batches.values()){
+        const first=batch[0],part=outBillAmount(out,ord,batch);
+        cumulative+=part.amt;
+        const cents=Math.round(Number((++index===batches.size?amt:cumulative).toFixed(2))*100);
+        const code=String(first.colorCode||'').trim().replace(/^#+/,'');
+        outDataList.push({
+          date:out.date||'',no:noClean,fab:ord.fab||'',clr:[first.colorNm,code?'#'+code:''].filter(Boolean).join(' '),
+          pcs:part.pcs,kg:part.kg,meter:_byM?part.m.toFixed(2):'',unitPr:part.dispUnitPr,amt:(cents-printedCents)/100,
+          prUnit:_byM?'米':'KG',custNo:custNo,split:true,
+          rm:[first.vatNo?'缸号 '+first.vatNo:'',index===1?rm.join('；'):''].filter(Boolean).join('；')
+        });
+        printedCents=cents;
+      }
+      return;
+    }
     outDataList.push({
       date:out.date||'',no:noClean,fab:ord.fab||'',clr:clrNms,
       pcs:oRolls.length,kg:kg,meter:meterVal,unitPr:dispUnitPr,amt:amt,
@@ -12885,9 +12909,9 @@ function printARec(id){
     outRows+='<tr style="'+bg+'">'
       +'<td style="border:1px solid #e0e0e0;padding:4px 6px;font-size:9.5px;color:#555;white-space:nowrap">'+esc(d.date)+'</td>'
       +'<td style="border:1px solid #e0e0e0;padding:4px 6px;font-size:10px">'+esc(d.fab)+'</td>'
-      +'<td style="border:1px solid #e0e0e0;padding:4px 6px;font-size:10px;white-space:nowrap">'+esc(d.clr)+'</td>'
+      +'<td style="border:1px solid #e0e0e0;padding:4px 6px;font-size:10px;'+(d.split?'overflow-wrap:anywhere':'white-space:nowrap')+'">'+esc(d.clr)+'</td>'
       +'<td style="border:1px solid #e0e0e0;padding:4px 6px;text-align:center;font-size:10px">'+d.pcs+'</td>'
-      +'<td style="border:1px solid #e0e0e0;padding:4px 6px;text-align:center;font-size:10px">'+d.kg.toFixed(1)+'</td>'
+      +'<td style="border:1px solid #e0e0e0;padding:4px 6px;text-align:center;font-size:10px">'+d.kg.toFixed(d.split?2:1)+'</td>'
       +meterTd
       +'<td style="border:1px solid #e0e0e0;padding:4px 6px;text-align:center;font-size:10px;color:#1e3a8a;font-weight:600">'+(d.unitPr==='按色计价'?d.unitPr:d.unitPr?'¥'+d.unitPr+'/'+(d.prUnit||'KG'):'—')+'</td>'
       +'<td style="border:1px solid #e0e0e0;padding:4px 6px;text-align:center;font-family:monospace;font-size:9.5px;color:#1e3a8a">'+esc(d.no)+'</td>'

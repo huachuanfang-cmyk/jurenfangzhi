@@ -88,6 +88,22 @@ with sync_playwright() as pw:
       const rows=new DOMParser().parseFromString(html,'text/html').querySelectorAll('tbody tr');
       return rows.length===2&&[...rows].every(r=>r.cells[1].textContent==='1091')&&rows[0].textContent.endsWith('331.00')&&rows[1].textContent.endsWith('203.00')&&html.includes('534.00 米')
     })&&DB.fgouts.length===1&&DB.fgouts[0].rollIds.length===5"""),(dialogs,errors)
+    e("""()=>{const o=DB.orders[0];o.unitPr='7.5';o.no='G20260719';
+      const all=[];function shipment(no,rows,multi){
+        const ids=[];for(const [colorNm,colorCode,vatNo,inId,n,m] of rows){
+          for(let i=0;i<n;i++){const id='roll'+all.length;ids.push(id);all.push({id,colorNm,colorCode,vatNo,inId,m:m/n,kg:0})}
+        }
+        return {id:no,no,ordNo:o.no,rollIds:ids,rm:multi?'多色合并送货单':''}
+      }
+      DB.fgouts=[shipment('DH20260144',[['浅粉色','TZ12','636','x',27,2721]]),shipment('DH20260145',[
+        ['大红','C63','6052','a',3,324],['大红','C28','9007','b',7,746],['粉色','C50','1036','c',4,419],
+        ['粉红','C47','7158','d',2,208],['米色','C155','1143','e',3,320],['浅皮粉','C136','1091','f',3,331],['浅皮粉','C136','1091','g',2,203]],true)];
+      saveFgRolls(all);DB.arecs=[{id:'stm',no:'STM2026025',outIds:DB.fgouts.map(x=>x.id)}];printARec('stm')}""")
+    lines=e("""()=>Array.from(new DOMParser().parseFromString(_prints.at(-1),'text/html').querySelectorAll('tr'),r=>Array.from(r.cells,c=>c.textContent.trim())).filter(r=>['20260144','20260145'].includes(r[7]))""")
+    assert len(lines)==8 and lines[0][2]=='浅粉色' and [r[3] for r in lines]==['27','3','7','4','2','3','3','2'],lines
+    assert [r[2] for r in lines[1:3]]==['大红 #C63','大红 #C28'] and [r[5] for r in lines[-2:]]==['331.00','203.00']
+    assert sum(float(r[8][1:]) for r in lines)==39540 and e("_prints.at(-1).includes('39540.00')&&arecComputeTotals(DB.arecs[0]).balance===39540")
+    print('PASS mixed ordinary and multi-batch statement 51 rolls 39540.00')
     print('PASS receipt batch and vat split, preview, shipment and meter reprint')
     p.close();dialogs.clear();p=fresh();e=p.evaluate
     e("""()=>{let o=DB.orders[0];o.prUnit='元/M';o.unitPr='10';

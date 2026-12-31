@@ -43,13 +43,34 @@ def fresh():
       DB.orders=o;DB.facts=f;DB.custs=[{id:'sim-c',nm:'模拟客户'}];_currentUser={role:'admin',name:'模拟员'};
       DB.yarnouts=[{id:'stub',ordNo:o[0].no,ordId:o[0].id,type:'out',factory:f[0].nm,kg:'135',date:'2026-12-18'},
       {id:'stub2',ordNo:o[0].no,ordId:o[0].id,type:'ret',factory:f[0].nm,kg:'5',date:'2026-12-18'}];
-      window._prints=[];window.printHTML=markup=>_prints.push(applyPrintPolish(markup));
+      window._prints=[];window._realPrint=window.printHTML;window.printHTML=markup=>_prints.push(applyPrintPolish(markup));
     }""",[[order(),order('B'),order('C',21)],facts])
     return p
 with sync_playwright() as pw:
     shells=list((Path(os.getenv('LOCALAPPDATA',''))/'ms-playwright').glob('chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe'))
     browser=pw.chromium.launch(headless=True,executable_path=str(sorted(shells)[-1]) if shells else None)
     note('browser',browser.version)
+    p=fresh()
+    e=p.evaluate
+    title=p.title()
+    e("""()=>{DB.orders[0].custNo='DNSP20161202';
+      DB.fgouts=[{id:'pdf',ordId:'order-A',no:'DH001',rollIds:['r1'],date:fgLocalDate()}];
+      saveFgRolls([{id:'r1',colorNm:'浅粉色',m:107,kg:0,rollNo:1}]);
+      window.printHTML=window._realPrint;
+      const append=document.body.appendChild.bind(document.body);
+      document.body.appendChild=function(el){
+        const node=append(el);
+        if(el.tagName==='IFRAME')el.contentWindow.print=()=>{window._pdfTitles=[document.title,el.contentDocument.title];el.contentWindow.dispatchEvent(new Event('afterprint'))};
+        return node;
+      };
+      printFGOut('pdf')
+    }""")
+    p.wait_for_function("window._pdfTitles",timeout=4500)
+    assert e('_pdfTitles')==['浅粉色_DNSP20161202']*2 and p.title()==title
+    assert e("deliveryPdfName({colors:['蓝','红'],style:'A/B'})")=='多色_A-B'
+    assert e("deliveryPdfName({colors:['蓝'],no:'DH001'})")=='蓝_DH001'
+    print('PASS delivery PDF name and title restoration')
+    p.close()
     p=fresh()
     e=p.evaluate
     e("""()=>{let o=DB.orders[0];o.prUnit='元/M';o.unitPr='10';

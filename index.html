@@ -3139,7 +3139,14 @@ setTimeout(autoSnapshot, 2000);
 
 // ══ 颜色级别生产进度状态 ══
 // ── 统一打印函数（隐藏iframe原地打印，零多余窗口） ──
-function printHTML(html){
+function deliveryPdfName({colors,style,no}){
+  const clean=value=>Array.from(String(value||'').replace(/[\\/:*?"<>|\x00-\x1f]/g,'-').trim()).slice(0,70).join('').replace(/[. ]+$/,'');
+  const names=[...new Set(colors.map(clean).filter(Boolean))];
+  const color=names.length>1?'多色':names[0]||'送货单';
+  const ref=clean(style);
+  return color+'_'+(ref&&ref!=='—'?ref:clean(no)||'送货单');
+}
+function printHTML(html,delivery){
   try{
     html = applyPrintPolish(html);
     var iframe = document.createElement('iframe');
@@ -3151,7 +3158,24 @@ function printHTML(html){
     doc.close();
     var win = iframe.contentWindow;
     var printed = false;
-    var doPrint = function(){ if(printed)return; printed=true; win.focus(); setTimeout(function(){win.print();},50); };
+    var doPrint = function(){
+      if(printed)return;
+      printed=true;
+      win.focus();
+      setTimeout(function(){
+        if(!delivery)return win.print();
+        // Chrome 保存 PDF 使用顶层页面标题，同时设置打印框标题。
+        const previous=document.title;
+        const filename=deliveryPdfName(delivery);
+        const restore=()=>{if(document.title===filename)document.title=previous;};
+        win.addEventListener('afterprint',restore,{once:true});
+        try{
+          doc.title=filename;
+          document.title=filename;
+          win.print();
+        }finally{restore();}
+      },50);
+    };
     var rm = function(){ setTimeout(function(){ if(document.body.contains(iframe)) document.body.removeChild(iframe); }, 100); };
     win.addEventListener('afterprint', rm, {once:true});
     win.addEventListener('load', doPrint);
@@ -11755,7 +11779,7 @@ function printMultiColorSheet(o,noOverride,list,date,unitPr){
         +'<p style="font-size:10px;color:#666;margin-top:8px">注：请于七天内核对数量质量，逾期或经裁剪本公司恕不负责。</p></div>'
         +'</div></body></html>';
 
-      printHTML(html);
+      printHTML(html,{colors:list.map(r=>r.colorNm),style:o.custNo,no:noOverride||o.no});
     }
 // ══ 多色合并入库（一次登记多色，每色逐卷重量；自动核对现货采购实际重量）══
 function openMultiColorIn(){
@@ -19281,7 +19305,7 @@ function printQuickOut(id){
     +'</div>'
     +'</body></html>';
 
-  printHTML(html);
+  printHTML(html,{colors:[r.clr],style:r.custNo,no:r.no});
 }
 
 // ── 登记出货弹窗 ──
@@ -19576,7 +19600,7 @@ function printFGOut(outId){
     '</div>'+
     '</body></html>';
 
-  printHTML(html);
+  printHTML(html,{colors:rolls.map(r=>r.colorNm),style:custNo,no:out.no});
 }
 
 function printFGOutMany(outIds){

@@ -17523,7 +17523,10 @@ function openRollCard(r,grp){
   var matches=document.createElement('div');
   matches.style.cssText='grid-column:1/-1;max-height:130px;overflow:auto;color:#38587b;font-size:12px';
   box.append(matches);
-  field('customer','客户',shortName(o.custNm||grp.custNm||r.custNm||''));field('date','日期','');fields.date.placeholder='选填';
+  field('customer','客户',shortName(o.custNm||grp.custNm||r.custNm||''));
+  field('date','日期',fgLocalDate());fields.date.placeholder='选填';
+  var autoDate=true;
+  fields.date.oninput=()=>{autoDate=false;};
   field('po','客户订单号',o.custNo);field('style','款号',o.sty);
   field('no','生产单号',o.no||grp.ordNo);field('code','编号',o.prodNo);
   field('fab','布料',o.fab||grp.fab);
@@ -17642,6 +17645,10 @@ function openRollCard(r,grp){
   buttons[0].onclick=()=>d.close();
   buttons[1].onclick=async()=>{try{await navigator.clipboard.writeText(lines.join('\n'));buttons[1].textContent='已复制';}catch(err){prompt('请手动复制',lines.join('  '));}};
   buttons[2].onclick=()=>{
+    if(autoDate&&fields.date.value!==fgLocalDate()){
+      fields.date.value=fgLocalDate();
+      render();
+    }
     var win=window.open('','_blank');if(!win)return alert('请允许本站打开打印窗口');
     var a4=mode.value==='a4',x=+size[2].value,y=+size[3].value;
     try{localStorage.setItem(positionKey,JSON.stringify({mode:mode.value,x:x,y:y}));}catch(err){}

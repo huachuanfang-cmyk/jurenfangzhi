@@ -16081,6 +16081,7 @@ function pgFGStock(){
   qc.appendChild(mkBtn('📥 多色合并入库','btn bp',function(){openMultiColorIn();}));
   qc.appendChild(mkBtn('＋ 登记出货','btn bq',function(){openFGOutM(null);}));
   qc.appendChild(mkBtn('⚡ 快速出货（无订单）','btn bs',function(){openQuickOut();}));
+  qc.appendChild(mkBtn('按缸号打码卡','btn bp',function(){openRollCard({},{});}));
   qc.appendChild(mkBtn('📋 多色合并送货单','btn',function(){openMultiColorSheet();}));
   // ── 快照急救按钮（仅当快照比当前出货数据多时出现）──
   (function(){
@@ -17493,7 +17494,7 @@ function openRollCard(r,grp){
   <div style="display:flex;flex-wrap:wrap;gap:20px;margin:16px 0">
   <div class="inputs" style="flex:1 1 370px;display:grid;grid-template-columns:1fr 1fr;gap:10px"></div>
   <div style="flex:1 1 350px;min-width:0;background:#eef3fa;padding:16px;border-radius:8px">
-  <div style="display:flex;gap:10px;margin-bottom:12px"><label>纸宽<input type="number" value="80" min="25" max="300">mm</label><label>纸高<input type="number" value="50" min="20" max="300">mm</label></div>
+  <div style="display:flex;gap:10px;margin-bottom:12px"><label>纸宽<input type="number" value="80" min="25" max="300">mm</label><label>纸高<input type="number" value="115" min="20" max="300">mm</label></div>
   <div class="paper" style="background:white;color:black;width:100%;overflow:hidden"></div></div></div>
   <footer style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="margin-right:auto;font-size:12px">只修改本张码卡，不改库存。打印请选择同尺寸纸张、实际大小。</span><button class="btn bs">复制码卡</button><button class="btn bp">打印码卡</button></footer>`;
   d.className='rollCard';
@@ -17508,6 +17509,12 @@ function openRollCard(r,grp){
     if(key==='fab')l.style.gridColumn='1 / -1';
     i.value=value||'';fields[key]=i;box.append(l);
   }
+  field('vat','缸号',r.vatNo);field('roll','疋号',r.rollNo);
+  fields.vat.placeholder='输入完整缸号';
+  var matches=document.createElement('div');
+  matches.style.cssText='grid-column:1/-1;max-height:130px;overflow:auto;color:#38587b;font-size:12px';
+  box.append(matches);
+  field('customer','客户',shortName(o.custNm||grp.custNm||r.custNm||''));field('date','日期',fgLocalDate());
   field('po','客户订单号',o.custNo);field('style','款号',o.sty);
   field('no','生产单号',o.no||grp.ordNo);field('code','编号',o.prodNo);
   field('fab','布料',o.fab||grp.fab);
@@ -17517,26 +17524,68 @@ function openRollCard(r,grp){
   hint.textContent='切换幅宽单位不换算数值，请核对幅宽。';
   box.append(hint);
   field('color','颜色',r.colorNm);field('shade','色号',r.colorCode||r.code||c.code);
-  field('vat','缸号',r.vatNo);field('roll','疋号',r.rollNo);
+  field('ticket','布票','');
   field('kg','重量',+r.kg?r.kg:'','kg');field('m','米长',+r.m?r.m:'','米');
-  var lines,w,h,font;
+  var lines,w,h,font,pending=false;
+  function loadCard(item,order){
+    var color=(order.colors||[]).find(x=>x.nm===item.colorNm)||{};
+    var data={customer:shortName(order.custNm||item.custNm||''),po:order.custNo,style:order.sty,no:order.no||item.ordNo,
+      code:order.prodNo,fab:order.fab||item.fab,width:order.width,gsm:order.weight,color:item.colorNm,shade:item.colorCode||item.code||color.code,
+      roll:item.rollNo,kg:+item.kg?item.kg:'',m:+item.m?item.m:'',ticket:''};
+    Object.keys(data).forEach(k=>fields[k].value=data[k]||'');
+    unit.value=/^(cm|厘米|公分)$/i.test(order.widthUnit||'cm')?'cm':'英寸';
+    pending=false;
+  }
+  function selectRoll(item,order){
+    loadCard(item,order);
+    matches.textContent=(item.status==='out'?'已出货':'在库')+' · '+(order.no||item.ordNo||'')+' · 疋号 '+(item.rollNo||'—')+'，请核对重量';
+    render();
+  }
+  fields.vat.oninput=function(){
+    var key=this.value.trim().toUpperCase();
+    loadCard({},{});
+    matches.replaceChildren();
+    if(!key)return;
+    var rows=fgRolls().filter(x=>['in','out'].includes(x.status)&&String(x.vatNo||'').trim().toUpperCase()===key);
+    if(!rows.length){matches.textContent='未找到该缸的在库或已出货记录，可继续输入或手填。';return;}
+    var orders=new Map(DB.orders.map(x=>[x.id,x]));
+    if(rows.length===1)return selectRoll(rows[0],orders.get(rows[0].ordId)||{});
+    var first=rows[0];
+    if(first.ordId&&rows.every(x=>x.ordId===first.ordId&&x.colorNm===first.colorNm&&(x.colorCode||x.code)===(first.colorCode||first.code))){
+      loadCard({colorNm:first.colorNm,colorCode:first.colorCode||first.code},orders.get(first.ordId)||{});
+    }
+    pending=true;
+    matches.textContent='找到 '+rows.length+' 疋，请选择要打印的一疋';
+    rows.sort((a,b)=>Number(a.status==='out')-Number(b.status==='out')).forEach(item=>{
+      var order=orders.get(item.ordId)||{};
+      var btn=document.createElement('button');
+      btn.className='btn bs bsm';
+      btn.style.cssText='display:block;width:100%;text-align:left;white-space:normal;margin-top:4px';
+      btn.textContent=[item.status==='in'?'在库':'已出货',order.no||item.ordNo,order.custNm||item.custNm,item.colorNm,'疋 '+(item.rollNo||'—'),+item.kg?item.kg+'kg':'',+item.m?item.m+'米':''].filter(Boolean).join(' · ');
+      btn.onclick=()=>selectRoll(item,order);
+      matches.append(btn);
+    });
+  };
+  if(!r.id)matches.textContent='按入库缸号查找，换缸会清空上疋资料。';
+
   function render(){
     var v=k=>fields[k].value.trim(),pair=(a,k,b,j)=>[v(k)?a+'：'+v(k):'',v(j)?b+'：'+v(j):''].filter(Boolean).join('　');
     w=+size[0].value;h=+size[1].value;
     buttons[2].disabled=!Array.from(d.querySelectorAll('input')).every(i=>i.validity.valid)||!w||!h;
-    lines=[pair('客户订单号','po','款号','style'),pair('生产单号','no','编号','code'),v('fab')?'布料：'+v('fab'):'',
+    lines=['东莞市巨人纺织有限公司',pair('客户','customer','日期','date'),pair('客户订单号','po','款号','style'),pair('生产单号','no','编号','code'),v('fab')?'布料：'+v('fab'):'',
       v('width')||v('gsm')?'规格：'+[v('width')&&v('width')+unit.value,v('gsm')&&v('gsm')+' g/m²'].filter(Boolean).join(' × '):'',
-      pair('颜色','color','色号','shade'),pair('缸号','vat','疋号','roll')].filter(Boolean);
+      pair('颜色','color','色号','shade'),pair('缸号','vat','疋号','roll'),v('ticket')?'布票：'+v('ticket'):''].filter(Boolean);
     lines.push('重量：'+(v('kg')?v('kg')+' kg':'—')+'　米长：'+(v('m')?v('m')+' 米':'—'));
     paper.replaceChildren();
     var ratio=buttons[2].disabled?1.6:w/h;
     paper.style.height=paper.clientWidth/ratio+'px';
     var content=document.createElement('div');
-    content.style.cssText='padding:3%;font-family:Arial,"Microsoft YaHei",sans-serif;line-height:1.32;overflow-wrap:anywhere';
-    lines.forEach((s,n)=>{var row=document.createElement('div');row.textContent=s;if(n===lines.length-1)row.style.cssText='margin-top:.2em;border-top:1px solid;font-weight:bold;font-size:1.14em';content.append(row);});
+    content.style.cssText='padding:5%;font-family:Arial,"Microsoft YaHei",sans-serif;line-height:1.6;overflow-wrap:anywhere';
+    lines.forEach((s,n)=>{var row=document.createElement('div');row.textContent=s;if(!n)row.style.cssText="font-weight:bold;text-align:center;border-bottom:1px solid;margin-bottom:.4em";if(n===lines.length-1)row.style.cssText='margin-top:.2em;border-top:1px solid;font-weight:bold;font-size:1.14em';content.append(row);});
     paper.append(content);
-    for(font=paper.clientWidth/20;font>3;font-=.25){content.style.fontSize=font+'px';if(content.offsetHeight<=paper.clientHeight*.97)break;}
-    buttons[2].disabled=buttons[2].disabled||content.offsetHeight>paper.clientHeight;
+    for(font=paper.clientWidth/17;font>3;font-=.25){content.style.fontSize=font+'px';if(content.offsetHeight<=paper.clientHeight*.97)break;}
+    buttons[1].disabled=pending;
+    buttons[2].disabled=pending||buttons[2].disabled||content.offsetHeight>paper.clientHeight;
   }
   buttons[0].onclick=()=>d.close();
   buttons[1].onclick=async()=>{try{await navigator.clipboard.writeText(lines.join('\n'));buttons[1].textContent='已复制';}catch(err){prompt('请手动复制',lines.join('  '));}};
@@ -17553,7 +17602,7 @@ function openRollCard(r,grp){
   d.onkeydown=ev=>ev.stopPropagation();
   var observer=new ResizeObserver(render);
   d.onclose=()=>{observer.disconnect();d.remove();};
-  document.body.append(d);d.showModal();render();observer.observe(box);
+  document.body.append(d);d.showModal();if(!r.id)fields.vat.focus();render();observer.observe(box);
 }
 function openRollList(k,grp,rolls){
   if(!grp||!rolls){alert('无法获取匹明细数据');return;}

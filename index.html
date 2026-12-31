@@ -133,6 +133,100 @@ input[type=number]{-moz-appearance:textfield}
 .qt-wrap td.qt-op{white-space:nowrap;width:148px}
 .qt-wrap td.qt-exp-row{background:#fff8f8}
 .qt-wrap tr:hover td.qt-exp-row{background:#ffefef}
+/* Desktop workspace — screen only, independent of document templates */
+@media screen{
+ #app,#ov{--bg:#f1f5fa;--b3:#f4f7fc;--bd:#d6e0ed;--tx:#192d47;--t2:#435b76;--t3:#61758d;--p:#115dc7;--pd:#153e76;--f:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-family:var(--f);font-variant-numeric:tabular-nums}
+ #sb{background:linear-gradient(165deg,#102f55,#102440 68%);scrollbar-width:thin;scrollbar-color:#395273 transparent}
+ #sb .la{padding:16px;gap:11px}
+ #sb .ln{font-size:15px;letter-spacing:1px}
+ #sb .ls,#sb .nl{color:#99b5d6}
+ #sb .nl{padding:13px 18px 5px;font-size:11px;letter-spacing:1px}
+ #sb .ni{margin:1px 8px;border-radius:6px;padding:7px 10px;color:#ddeaf9;font-size:13px;gap:10px}
+ #sb .ni.on{background:linear-gradient(105deg,#175abe,#15509b);border-color:#55d7ff;color:white;font-weight:600}
+ #app .topb{box-shadow:none;padding:12px 20px}
+ #app .topb h1{font-size:16px;letter-spacing:.4px}
+ #pg{background:var(--bg);scrollbar-width:thin}
+ #pg :is(.card,.st){border-radius:10px;box-shadow:0 2px 5px #183a6210;border-color:#dae4ef}
+ #pg .ch{background:#fafcff;gap:8px;flex-wrap:wrap}
+ #pg .ct{font-size:14px}
+ #pg .sl{font-size:12px;color:#4d6683}
+ #pg .sv{letter-spacing:-.3px;font-size:22px}
+ #pg .tw{scrollbar-color:#b9cae0 transparent}
+ #pg .tw th{color:#324f71;background:#edf3fb;border-bottom-width:1px}
+ #pg .tw tbody tr:hover td{background-color:#ecf5ff}
+ #pg .qt-wrap{border-color:#d6e0ed}
+ #pg .qt-wrap th{background:#edf3fb;color:#304d71;border-color:#d6e0ed}
+ #pg .qt-wrap td{border-color:#e2e9f2}
+ #pg .qt-wrap table{min-width:1440px}
+ #pg .qt-wrap .qt-op{white-space:normal}
+ #pg .qt-wrap .qt-op .btn{margin:2px}
+ #ov{background:rgb(11 31 57 / 44%)}
+ #ov .mo{border-radius:13px;box-shadow:0 18px 64px #061b3e40,0 0 0 1px #17325212;scroll-padding-block:70px}
+ #ov .mh,#ov .mf{z-index:5;align-items:center}
+ #ov .mh{padding:12px 20px;background:linear-gradient(105deg,#eff6ff,#fff 70%)}
+ #ov .mt{font-size:16px;color:#163860;border-left:4px solid #176ad6;padding-left:10px;line-height:1.25}
+ #ov .mc{border-radius:6px;width:30px;height:30px;color:#506784}
+ #ov .mc:hover{background:#e1ebf8;color:#0a468e}
+ #ov .mf{background:#f8fafd;padding:12px 18px;flex-wrap:wrap}
+ #ov .mf>.btn{min-height:34px;min-width:75px;justify-content:center;font-size:13px}
+ #ov .mf>.bp{min-width:94px}
+ :is(#ov,#pg) .btn{border-radius:6px;transition:background .15s,box-shadow .15s}
+ :is(#ov,#pg) .bp:not(:disabled){box-shadow:0 2px 3px #1145901c}
+ :is(#ov,#app) :is(button,input,select,textarea):focus-visible{outline:2px solid #2878de;outline-offset:1px}
+ :is(#ov,#pg) :is(input,select,textarea){font-variant-numeric:tabular-nums}
+ :is(#ov,#pg) input:is([type=checkbox],[type=radio]){width:15px;height:15px;flex:none;accent-color:var(--p);vertical-align:middle}
+ #ov .mb2 :is(label,.fl){font-size:12px!important;letter-spacing:normal!important}
+ #ov .mb2 label:is([style*="color: rgb(153, 153, 153)"],[style*="color: rgb(102, 102, 102)"]){color:#405875!important}
+ #ov .mb2>div>div:first-child:is([style*="letter-spacing"],[style*="font-weight: 700"]):not(:has(input,select)){font-size:12px!important;letter-spacing:.4px!important}
+ #ov .mb2 .sh{font-size:13px}
+ #ov .mb2 :is(input,textarea)::placeholder{color:#74869d}
+ #ov .mb2 :is(input,select,textarea):disabled{cursor:not-allowed}
+ #ov .mb2 :is(input,select,textarea):not([type=checkbox],[type=radio]){min-width:0}
+ #ov .mo:has(#qo-cust,#qoe-fab){max-width:760px}
+ #ov :is(#qo-pcs-wrap,#qoe-pcs-wrap){max-width:490px}
+ #ov :is(#qo-pcs-wrap,#qoe-pcs-wrap) input{text-align:center;font-size:13px!important;padding:6px!important}
+ #ov :is(#qo-pcs-wrap,#qoe-pcs-wrap)>div:first-child>div{font-size:11px!important}
+ #ov [style*="grid-template-columns"]:has(>div>div>:is(#qo-width,#qoe-width)){grid-template-columns:repeat(3,minmax(0,155px))!important}
+ #ov [style*="grid-template-columns"]:has(>div>:is(#qo-fab,#qoe-fab)){grid-template-columns:1.7fr 1fr 1fr!important}
+ #ov [style*="grid-template-columns"]:has(>div>:is(#qo-feeAmt,#qoe-feeAmt)){grid-template-columns:1fr 150px 1.6fr!important}
+ #ov [style*="grid-template-columns"]:has(>div>:is(#qo-date,#qoe-date)){grid-template-columns:1.5fr 165px 1fr!important}
+ #ov #ar-out-wrap{overflow-x:auto;min-width:0}
+ #ov #ar-out-wrap table{min-width:830px}
+ #ov #ar-overview{font-variant-numeric:tabular-nums;padding:12px 16px!important;border:1px solid #cbdff9}
+ #ov #ar-overview>b{font-size:13px}
+ #ov #ar-overview>div:first-of-type{font-weight:600;font-size:13px}
+ #ov #ar-overview>div:nth-of-type(2){color:#506987;font-size:11px}
+ #ov #ar-overview>div:nth-of-type(n+3){border-top:1px solid #d7e4fa;padding-top:4px;margin-top:4px}
+ #ov .mo:has(#mf-gsm,#y-cones){max-width:880px}
+ #ov .material-spec{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) 162px 132px;gap:10px}
+ #ov .material-spec>*{min-width:0}
+ #ov .mb2 #mf-width{min-width:0}
+ #ov .mo:has(#mf-gsm) .mb2>div{grid-template-columns:1fr 1fr minmax(165px,.65fr)!important}
+ #ov [style*="grid-template-columns"]:has(>div>:is(#qo-unitPr,#qoe-unitPr)):not(:has(#qo-feeAmt,#qoe-feeAmt)){grid-template-columns:1fr 150px 1.6fr!important}
+ #ov .mo:has(#y-cones) .fg{grid-template-columns:1.3fr 1fr 1fr}
+ #pg .card:has(:is(#dd-vats,#wd-clr-chks)) :is(label,[style*="letter-spacing: 1.5px"]){font-size:12px!important;letter-spacing:.25px!important}
+ :is(#pg,#ov) .erp-search{position:relative!important}
+ #pg :is(#wd-o,#dd-o){padding:0!important;border:0!important}
+ #pg :is(#wd-o-i,#dd-o-i){height:34px}
+ #pg #dd-vats{overflow-x:auto}
+ #pg #dd-vats table{min-width:720px;table-layout:fixed}
+ #pg #dd-vats th:nth-child(4){width:128px!important}
+ #pg #dd-vats td{overflow-wrap:anywhere}
+ #pg #dd-vats input:not([type=checkbox]){min-width:0;font-size:12px!important}
+ #pg #dd-proc-checks label{white-space:nowrap}
+ #pg .card:has(:is(#dd-vats,#wd-clr-chks)){max-width:1680px;margin-inline:auto}
+ @media(max-width:1350px){
+   #sb{width:168px;min-width:168px}
+   #sb .ni{font-size:12px;padding:6px 8px}
+   #pg{padding:12px}
+   #ov.ov{padding:10px}
+ }
+ @media(max-height:800px){
+   #ov .mo{max-height:96vh}
+   #ov .mh,#ov .mf{padding-block:8px}
+   #sb .nl{padding-top:8px}
+ }
+}
 </style>
 <script async src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
 <script src="/supabase-2.105.4.js"></script>
@@ -156,7 +250,7 @@ input[type=number]{-moz-appearance:textfield}
       <button class="btn-primary" id="login-btn">登 录</button>
       <!-- 注册已关闭，仅允许已创建的用户登录 -->
     </div>
-    <div id="login-ver">登录保护 1228.1</div>
+    <div id="login-ver">录入界面 1231.1</div>
   </div>
 </div>
 <div id="app" style="display:none">
@@ -205,7 +299,7 @@ input[type=number]{-moz-appearance:textfield}
 <div id="mn">
   <div class="topb">
     <div><h1 id="pt">工作台</h1><p id="ps">东莞市巨人纺织有限公司</p></div>
-    <div style="text-align:center;font-size:11px;color:var(--t3)"><div id="clk"></div><div id="app-build" style="font-size:10px" title="当前前端版本">登录保护 1228.1</div></div>
+    <div style="text-align:center;font-size:11px;color:var(--t3)"><div id="clk"></div><div id="app-build" style="font-size:10px" title="当前前端版本">录入界面 1231.1</div></div>
     <div style="display:flex;gap:6px"><button id="chpwd-btn" class="btn bs bsm" style="display:none;font-size:12px;padding:4px 10px" title="修改我的登录密码" onclick="openChangePassword()">🔑 修改密码</button><button id="lock-btn" class="btn bs bsm" style="display:none;font-size:14px;padding:4px 10px" title="一键锁屏" onclick="lockScreen()">🔒</button><button id="logout-btn" class="btn bs bsm" style="display:none">安全退出</button></div>
   </div>
   <div class="pg" id="pg"></div>
@@ -446,6 +540,8 @@ var LOGO="data:image/jpeg;base64,"+[
     r:Math.random()*2+0.8,h:200+Math.random()*40
   });
   function an(){
+    if(!document.getElementById('login-overlay')?.offsetWidth){if(!c.hidden)c.hidden=true;setTimeout(an,800);return;}
+    c.hidden=false;
     ctx.clearRect(0,0,W,H);
     for(var i=0;i<pts.length;i++){
       for(var j=i+1;j<pts.length;j++){
@@ -3800,6 +3896,7 @@ function mkSearchableSelect(id,opts,val,ph){
   document.addEventListener('scroll',reposition,true);
   window.addEventListener('resize',function(){dd.style.display='none';});
   wrap._cleanup=function(){document.removeEventListener('scroll',reposition,true);if(dd.parentNode)dd.parentNode.removeChild(dd);};
+  wrap.classList.add('erp-search');
   wrap.appendChild(icon);wrap.appendChild(input);
   Object.defineProperty(wrap,'value',{get:function(){return _val;},set:function(v){selByVal(v);}});
   Object.defineProperty(wrap,'onchange',{get:function(){return _chg;},set:function(fn){_chg=fn;}});
@@ -6180,7 +6277,7 @@ function openMatModal(id){
       g1.appendChild(midWrap);grid.appendChild(g1);
     })();
     var g2=mkGrp(2);g2.appendChild(mkLbl('布类全称'));g2.appendChild(mkInp('fab','如 40S/1人棉+300D旋锭*2罗纹平纹'));grid.appendChild(g2);
-    var g3=mkGrp(1);g3.appendChild(mkLbl('品名（别名）'));g3.appendChild(mkInp('alias','简短商业名称'));grid.appendChild(g3);
+    var g3=mkGrp(1);g3.appendChild(mkLbl('品名（别名）'));g3.appendChild(mkInp('alias','简短商业名称'));
 
     // 幅宽 + 单位切换
     var g4=mkGrp(1);g4.appendChild(mkLbl('幅宽'));
@@ -6198,9 +6295,11 @@ function openMatModal(id){
       var next=units[(cur+1)%units.length];
       this.dataset.unit=next;this.textContent=next;
     };
-    wRow.appendChild(wInp);wRow.appendChild(wUnitBtn);g4.appendChild(wRow);grid.appendChild(g4);
+    wRow.appendChild(wInp);wRow.appendChild(wUnitBtn);g4.appendChild(wRow);
 
-    var g5=mkGrp(1);g5.appendChild(mkLbl('克重 (g/m²)'));g5.appendChild(mkInp('gsm','280','number'));grid.appendChild(g5);
+    var g5=mkGrp(1);g5.appendChild(mkLbl('克重 (g/m²)'));g5.appendChild(mkInp('gsm','280','number'));
+    var specRow=document.createElement('div');
+    specRow.className='material-spec';specRow.append(g3,g4,g5);grid.appendChild(specRow);
 
     // 成份选择器
     var g6=mkGrp(3);g6.appendChild(mkLbl('成份'));

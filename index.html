@@ -15477,7 +15477,7 @@ function openSupplierReturn(gd,onDone){
   const norm=x=>String(x||'').trim().replace(/^#/,'').toUpperCase();
   const candidates=(DB.spots||[]).filter(x=>x.ordId===gd.ordId&&!arOutIsVoided(x)).flatMap(sp=>
     (sp.colors||[]).filter(c=>c.nm===gd.colorNm).map(col=>({sp,col})));
-  const matches=candidates.filter(x=>norm(x.col.code)===norm(gd.colorCode));
+  const matches=candidates.filter(x=>Number(x.col.actQty)>0&&norm(x.col.code)===norm(gd.colorCode));
   if(matches.length!==1)return alert('现货采购的颜色和色号未唯一匹配，请核对原采购单，未扣减成本。');
   const {sp,col}=matches[0];
   const unit=sp.unit==='米'?'米':'KG',qty=Number(unit==='米'?gd.m:gd.kg)||0;
@@ -17461,7 +17461,7 @@ function pgFGStock(){
         // ── ② 恢复在库（货原封退回，重量无变化）──
         opTd.appendChild(mkBtn('↩ 恢复在库','btn bsm bq',(function(gk){return function(){
           var gd=retGroup[gk];if(!gd)return;
-          if(!confirm('确认「恢复在库」？\n缸号 '+esc(gd.vatNo)+' 的 '+gd.cnt+'匹（'+gd.kg.toFixed(1)+'KG）以原重量放回库存。\n\n适用于：客户误退或货物完好无需修改重量。'))return;
+          if(!confirm('确认「恢复在库」？\n缸号 '+esc(gd.vatNo)+' 的 '+gd.cnt+'匹（'+fmtKgM(gd.kg,gd.m)+'）按原数量放回库存。\n\n适用于：客户误退或货物完好无需修改重量。'))return;
           resolveRetGroup(gd,'in','restored',null);
           pgFGStock();showToast('已恢复 '+gd.cnt+'匹 在库','success');
         };})(k)));

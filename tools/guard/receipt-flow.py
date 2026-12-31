@@ -52,6 +52,46 @@ with sync_playwright() as pw:
     note('browser',browser.version)
     p=fresh()
     e=p.evaluate
+    e("""()=>{let o=DB.orders[0];o.prUnit='元/M';o.unitPr='10';
+       o.colors=[{nm:'大红',code:'C63'},{nm:'大红',code:'C28',extraPr:'2'},{nm:'浅皮粉',code:'C136'},{nm:'浅皮粉',code:'C136'}];
+       DB.orders=[o];DB.spots=[{ordId:o.id,unit:'米',colors:[{nm:'大红',code:'C63',actQty:324},{nm:'大红',code:'C28',actQty:746},{nm:'浅皮粉',code:'C136',actQty:534}]}];openMultiColorIn()}""")
+    p.select_option('#mci-ord','order-A')
+    assert '重复' in p.inner_text('#mci-wrap')
+    e("cm();openOM('order-A')")
+    p.fill('#cc-4','C137')
+    p.locator('#ov .mf .bp').last.click()
+    assert e("DB.orders[0].colors[3].code")=='C137',(dialogs,errors)
+    e("openMultiColorIn()")
+    p.select_option('#mci-ord','order-A')
+    assert 'C137' in p.inner_text('#mci-wrap')
+    assert e("Array.from(document.querySelectorAll('.mci-row'),r=>r.dataset.target||'')")==['324','746','534','']
+    entry=p.locator('.mci-w')
+    entry.first.fill('107 108X 109')
+    p.locator('#ov .mf .bp').last.click()
+    assert not e('fgRolls().length')
+    entry.first.fill('107 108 109')
+    entry.first.press('Enter')
+    assert entry.nth(1).evaluate('a=>a===document.activeElement')
+    entry.nth(1).fill('746')
+    assert '1070.00' in p.inner_text('#mci-tot')
+    p.locator('#ov .mf .bp').last.click()
+    assert e("fgRolls().map(x=>[+x.m,+x.kg])")==[[107,0],[108,0],[109,0],[746,0]],(dialogs,errors)
+    e("openMultiColorSheet()")
+    p.select_option('#mc-ord','order-A')
+    assert p.locator('.mc-clr-cb').count()==2
+    p.check('#mc-unitPr')
+    p.get_by_text('仅预览',exact=False).last.click()
+    assert e("!DB.fgouts.length&&_prints.at(-1).includes('1070.00 米')&&_prints.at(-1).includes('12192.00')"),errors
+    p.locator('#ov .mf .bp').last.click()
+    assert e("arecComputeTotals({outIds:[DB.fgouts[0].id]}).balance===12192"),errors
+    e('printFGOut(DB.fgouts[0].id)')
+    assert e("_prints.at(-1).includes('1070.00 米')")
+    assert not errors,errors
+    print('PASS meter stock, edited shades, duplicate names, shipping, reprint and billing')
+    p.close()
+    dialogs.clear()
+    p=fresh()
+    e=p.evaluate
     e("""()=>{DB.orders[0].unitPr='40'; DB.orders[0].prUnit='KG';
       const base={date:'2026-08-09',custNm:'模拟客户',rollIds:[]};
       DB.fgouts=[{...base,id:'qa',no:'DH001',isQuick:true,ordNo:'—',prUnit:'kg',unitPr:'50',pcsData:[{kg:2.5,meter:80}],feeAmt:'10.25'},

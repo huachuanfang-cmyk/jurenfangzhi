@@ -702,10 +702,10 @@ test('对账单金额：列表/查看/打印同一实时口径(不再三处不�
   if (!/balance=Math\.max\(0,billable-paidTotal\)/.test(html)) throw new Error('arecComputeTotals 应收公式被改');
   // ── 收入唯一口径(单一真相)：避免"改一处漏一处" ──
   // 颜色加价(撞白等)只有一个出处 orderColorExtra；一张出货单应收只有一个算法 outBillAmount
-  if (!/function orderColorExtra\(ord,clrNm\)/.test(html)) throw new Error('缺少颜色加价唯一出处 orderColorExtra');
+  if (!/function orderColorExtra\(ord,clrNm,code\)/.test(html)) throw new Error('缺少颜色加价唯一出处 orderColorExtra');
   if (!/function outBillAmount\(out,ord,allRolls\)/.test(html)) throw new Error('缺少出货单应收唯一口径 outBillAmount');
   // outBillAmount 必须逐疋加该色加价(extraPr)，否则少收客户
-  if (!/s\+qq\*\(unitPr\+orderColorExtra\(ord,r\.colorNm\)\)/.test(html)) throw new Error('outBillAmount 未逐疋加颜色加价 extraPr');
+  if (!/s\+qq\*\(unitPr\+orderColorExtra\(ord,r\.colorNm,r\.colorCode\)\)/.test(html)) throw new Error('outBillAmount 未逐疋加颜色加价 extraPr');
   // 对账单实时合计 与 毛利收入 都必须走 outBillAmount(同一口径)
   if (!/grandTotal\+=outBillAmount\(out,ord,rolls\)\.amt/.test(html)) throw new Error('arecComputeTotals 未走收入唯一口径 outBillAmount');
   if (!/var b=outBillAmount\(o,ord,rolls\)/.test(html)) throw new Error('毛利收入未走收入唯一口径 outBillAmount');
@@ -751,7 +751,7 @@ test('成品入库：支持多色合并入库(一次多色·每色逐卷重量)'
   // 每卷生成独立疋记录(status:in)，送货单才能展开每卷
   if (!/saveFgRolls\(existRolls\);savedN/.test(html)) throw new Error('多色入库未保存疋记录');
   // 自动核对现货采购实际重量(actQty)
-  if (!/tgtByClr\[c\.nm\]=\(tgtByClr\[c\.nm\]\|\|0\)\+\(parseFloat\(c\.actQty\)/.test(html)) throw new Error('多色入库未核对现货采购实际重量');
+  if (!/candidates\[0\]\.target\+=Number\(c\.actQty\)/.test(html)||!html.includes('norm(x.code)===norm(c.code)')) throw new Error('多色入库未按色号核对采购实际量');
 });
 
 test('作业成本法:各环节杂费记在对应单据(加工/纱线/胚布/现货)并计入毛利', () => {

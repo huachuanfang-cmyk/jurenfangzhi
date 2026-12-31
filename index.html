@@ -12371,7 +12371,8 @@ function exportARecExcel(id){
     // 送货单用的是后者，账单必须跟它一字不差
     var kgBill=Number(kg.toFixed(1));
     var mBill=Number(mSum.toFixed(1));
-    var amt=(_byM?mBill:kgBill)*unitPr; grandTotal+=amt;
+    var bill=outBillAmount(out,ord,rolls);
+    var amt=bill.amt;unitPr=bill.dispUnitPr;grandTotal+=amt;
     var clrNms=[...new Set(oRolls.map(function(x){return x.colorNm||'';}).filter(Boolean))].join('、');
     var feeAmt=parseFloat(out.feeAmt)||0;
     if(feeAmt)totalFee+=feeAmt;
@@ -12507,11 +12508,17 @@ function exportARecExcel(id){
     var isD=a.type==='deduct';
     var adjAmt=parseFloat(a.amt||0);
     var adjRow=ws.addRow(['','','','','','',isD?'  扣减：'+a.desc:'  附加：'+a.desc,'',isD?-adjAmt:adjAmt,a.ref||'']);
-    adjRow.height=21;
+    adjRow.height=a.rateChange?48:21;
     adjRow.eachCell(function(cell){sc(cell,F_WHITE,{size:10},{},BD_LIGHT);});
     sc(adjRow.getCell(7),F_WHITE,{size:10,italic:true,color:{argb:isD?RED:'FF92400E'}},{horizontal:'right'},BD_LIGHT);
     sc(adjRow.getCell(9),F_WHITE,{bold:true,size:10,color:{argb:isD?RED:'FF92400E'}},{horizontal:'right'},BD_LIGHT,'#,##0.00');
-    ws.mergeCells('G'+adjRow.number+':H'+adjRow.number);
+    if(a.rateChange){
+      var caption=adjRow.getCell(7).value;
+      adjRow.getCell(7).value=null;
+      ws.mergeCells('A'+adjRow.number+':H'+adjRow.number);
+      adjRow.getCell(1).value=caption;
+      adjRow.getCell(1).alignment={wrapText:true,vertical:'middle'};
+    }else ws.mergeCells('G'+adjRow.number+':H'+adjRow.number);
   });
 
   // 收款（浅绿文字，白底）
@@ -12945,6 +12952,74 @@ function openPaymentModal(arecId){
   om(modal);
 }
 
+// 按送货单和颜色生成结算差额，原出货、库存和订单保持不变。
+function arRateOptions(out,ord,rolls,returns){
+  var bill=outBillAmount(out,ord,rolls),unit=bill.byM?'米':'KG';
+  var groups=new Map();
+  rolls.filter(r=>(out.rollIds||[]).includes(r.id)).forEach(r=>{
+    var color=r.colorNm||'';
+    groups.set(color,(groups.get(color)||0)+(Number(bill.byM?r.m:r.kg)||0));
+  });
+  if(!groups.size||out.isQuick)groups=new Map([[out.clr||out.colorNm||out.clrNm||'',bill.byM?bill.m:bill.kg]]);
+  var loss=returns.reduce((n,t)=>n+Number(retKgDeduct(t)||retKgTotal(t)||0),0);
+  if(loss&&(groups.size>1||bill.byM))return [];
+  return Array.from(groups,([color,n])=>({
+    id:out.id,color:color,unit:unit,qty:Number((n-loss).toFixed(1)),
+    price:out.isQuick?Number(bill.unitPr):arMoney(Number(ord.unitPr)+orderColorExtra(ord,color))
+  })).filter(x=>x.qty>0&&x.price>0);
+}
+function arRateDialog(out,options,balance,apply){
+  var d=document.createElement('dialog');
+  d.style.cssText='margin:auto;padding:22px;width:min(440px,94vw);border:0;border-radius:12px;box-shadow:0 10px 80px #1235;color:#18355a';
+  d.innerHTML=`<style>.arRate::backdrop{background:#132d4c88}.arRate label{display:block;margin:10px 0;font-size:13px}.arRate input:not([type=checkbox]),.arRate select{width:100%;padding:8px;border-radius:5px;border:1px solid #c2d2e6;margin-top:4px}.arRate input[type=checkbox]{width:auto}</style>
+  <b>调整本单结算价</b><div style="margin:10px 0"></div>
+  <section><label>颜色 · 可调数量 · 原单价<select></select></label>
+  <label>涉及数量<input type="number" step="0.1" min="0.1"></label>
+  <label>调整方式<select><option>新单价（元）</option><option>每单位优惠（元）</option><option>优惠比例（%，填 10 即打九折）</option></select></label>
+  <label>调整数值<input type="number" min="0" step="0.01"></label>
+  <label>原因（会打印给客户）<input maxlength="80" placeholder="例如：浅蓝有色差，双方协商折让"></label></section>
+  <div style="white-space:pre-wrap;line-height:1.8;background:#eff6ff;padding:12px;font-size:13px"></div>
+  <label hidden style="display:none"><input type="checkbox"> 我已核对颜色、数量、单价和应收金额</label>
+  <footer style="display:flex;justify-content:end;gap:8px;margin-top:14px"><button class="btn bs">取消</button><button class="btn bp">下一步核对</button></footer>`;
+  d.className='arRate';
+  var [choose,mode]=d.querySelectorAll('select'),[qty,val,reason,ack]=d.querySelectorAll('input');
+  var [title,summary]=d.querySelectorAll('div'),[back,next]=d.querySelectorAll('button');
+  var form=d.querySelector('section'),draft;
+  title.textContent=[out.custNm,out.ordNo,out.no].filter(Boolean).join(' · ');
+  options.forEach((x,i)=>choose.add(new Option((x.color||'未分色')+' · '+x.qty+x.unit+' · ¥'+x.price+'/'+x.unit,i)));
+  function reset(){qty.value=options[choose.value].qty;val.value='';update();}
+  function update(){
+    var x=options[choose.value],q=Number(qty.value),n=Number(val.value);
+    var price=arMoney([n,x.price-n,x.price*(100-n)/100][mode.selectedIndex]);
+    var delta=arMoney(arMoney(q*price)-arMoney(q*x.price));
+    var after=arMoney(balance+delta);
+    next.disabled=true;draft=null;
+    if(!qty.validity.valid||q<=0||q>x.qty||!val.value||!val.validity.valid||price<0||!delta||!Number.isFinite(delta)||after<0){
+      summary.textContent='请核对调价数值和数量。调整后应收不能低于已收款。';return;
+    }
+    var desc=(x.color||'未分色')+' '+q+x.unit+'，原价 ¥'+x.price+' → 结算价 ¥'+price+'/'+x.unit+'，'+reason.value.trim();
+    summary.textContent=desc+'\n'+(delta<0?'减少':'增加')+'应收 ¥'+Math.abs(delta).toFixed(2)+'\n待收余额 ¥'+balance.toFixed(2)+' → ¥'+after.toFixed(2);
+    draft={type:delta<0?'deduct':'add',desc:desc,ref:out.no,amt:String(Math.abs(delta)),rateChange:{...x,quantity:q,newPrice:price,reason:reason.value.trim()}};
+    next.disabled=!reason.value.trim();
+  }
+  choose.onchange=reset;mode.onchange=()=>{val.value='';update();};form.oninput=update;
+  function step(confirming){
+    form.hidden=confirming;ack.checked=false;ack.parentElement.style.display=confirming?'block':'none';
+    next.textContent=confirming?'确认调整':'下一步核对';back.textContent=confirming?'返回修改':'取消';
+    if(confirming)next.disabled=true;else update();
+  }
+  ack.onchange=()=>next.disabled=!ack.checked;
+  back.onclick=()=>form.hidden?step(false):d.close();
+  next.onclick=()=>{
+    if(!draft)return;
+    if(!form.hidden)return step(true);
+    if(!ack.checked)return;
+    apply(draft);d.close();
+  };
+  d.onkeydown=ev=>{ev.stopPropagation();if(ev.key==='Enter'||(ev.target.type==='number'&&['ArrowUp','ArrowDown'].includes(ev.key)))ev.preventDefault();};
+  d.addEventListener('wheel',ev=>{if(ev.target.type==='number')ev.preventDefault();},{passive:false});
+  d.onclose=()=>d.remove();document.body.append(d);reset();d.showModal();
+}
 // 新建/编辑应收对账单
 function openARecModal(id){
   var rec=id?(DB.arecs||[]).find(function(x){return x.id===id;}):null;
@@ -13233,6 +13308,17 @@ function openARecModal(id){
         tbody.appendChild(tr);
         // ── 退货/扣损红字冲销行 ──
         var retRecs=(retForMatched||{})[o.id];
+        var rateBtn=mkBtn('调价','btn bsm bs',function(){
+          if(!tr.querySelector('.ar-out-cb').checked)return alert('请先勾选对应送货单');
+          var choices=arRateOptions(o,ord,rolls,retRecs||[]);
+          if(!choices.length)return alert('没有可安全调价的数量。多色或按米出货同时有退货时，请先核对退货归属。');
+          var used=Array.from(adjWrap.children).map(el=>el.rateData?.rateChange).filter(x=>x&&x.id===o.id);
+          choices=choices.filter(x=>!used.some(y=>y.color===x.color));
+          if(!choices.length)return alert('该颜色已有调价，请先撤回原调整再重新录入');
+          arRateDialog(o,choices,recalcBalance(),function(change){addAdjRow(change);recalcBalance();});
+        });
+        rateBtn.disabled=!!rec&&['settled','voided'].includes(rec.status);
+        tr.cells[6].appendChild(rateBtn);
         if(retRecs&&retRecs.length){
           retRecs.forEach(function(retRec){
             var retTotalKG=retKgTotal(retRec);
@@ -13310,6 +13396,7 @@ function openARecModal(id){
       var btnRow=document.createElement('div');
       btnRow.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
       function _doSplit(dim){
+        if(Array.from(adjWrap.children).some(row=>row.rateData))return alert('存在调价，请先撤回再拆分');
         var dimLabel={ordNo:'订单号',follower:'跟单员',fab:'布类'}[dim];
         var selectedOuts=Array.from(outWrap.querySelectorAll('.ar-out-cb:checked:not(.ar-ret-cb)')).map(function(c){
           return matched.find(function(o){return o.id===c.value;});
@@ -13465,6 +13552,15 @@ function openARecModal(id){
       kgInp.oninput=_autoAdjAmt;prInp.oninput=_autoAdjAmt;
       var del=mkBtn('×','btn bsm br',function(){row.remove();recalcBalance();});
       row.appendChild(typeSel);row.appendChild(descInp);row.appendChild(refInp);row.appendChild(kgInp);row.appendChild(prInp);row.appendChild(amtInp);row.appendChild(del);
+      if(d&&d.rateChange){
+        row.rateData=d;
+        row.querySelectorAll('input,select').forEach(x=>{x.disabled=true;x.style.display='none';});
+        var text=document.createElement('span');text.style.cssText='flex:1;color:#174478;line-height:1.7';
+        text.textContent=d.ref+' · '+d.desc+' · '+(d.type==='add'?'+':'−')+'¥'+d.amt;
+        row.insertBefore(text,del);del.textContent='撤回调价';
+        del.disabled=!!rec&&['settled','voided'].includes(rec.status);
+        del.onclick=()=>{if(confirm('撤回此项调整？'+text.textContent)){row.remove();recalcBalance();}};
+      }
       adjWrap.appendChild(row);
     }
     initAdj.forEach(function(d){addAdjRow(d);});
@@ -13670,6 +13766,7 @@ function openARecModal(id){
     // 扣减/附加
     var adjustments=[];
     document.querySelectorAll('.ar-adj-row').forEach(function(row){
+      if(row.rateData){adjustments.push(row.rateData);return;}
       var desc=row.querySelector('.ar-adj-desc').value.trim();
       var ref=row.querySelector('.ar-adj-ref').value.trim();
       var amt=parseFloat(row.querySelector('.ar-adj-amt').value)||0;
@@ -13678,6 +13775,17 @@ function openARecModal(id){
       var lossPr=(row.querySelector('.ar-adj-pr')||{}).value||'';
       if(desc||amt)adjustments.push({type:type,desc:desc,ref:ref,amt:String(amt),lossKg:lossKg,lossPr:lossPr});
     });
+    var changes=adjustments.filter(a=>a.rateChange);
+    var previous=(rec?.adjustments||[]).filter(a=>a.rateChange);
+    var ratesChanged=JSON.stringify(changes)!==JSON.stringify(previous);
+    for(var adj of changes){
+      var x=adj.rateChange,out=DB.fgouts.find(z=>z.id===x.id);
+      if(!out||arOutIsVoided(out)||!selOutIds.includes(x.id))return alert('调价关联的送货单未选中或已作废，请核对或撤回调价');
+      var source=DB.orders.find(z=>z.no===out.ordNo)||{};
+      var refunds=(DB.fgreturns||[]).filter(t=>t.outId===out.id&&t.status!=='cancelled');
+      if(!arRateOptions(out,source,fgRolls(),refunds).some(y=>y.color===x.color&&y.price===x.price&&y.unit===x.unit&&y.qty>=x.quantity))return alert('原价、退货或数量已变化，请重新核对调价');
+    }
+    if(ratesChanged&&rec&&['settled','voided'].includes(rec.status))return alert('已结清或作废的对账单禁止直接调价');
     var deductTotal=adjustments.filter(function(a){return a.type==='deduct';}).reduce(function(s,a){return s+(parseFloat(a.amt)||0);},0);
     var addTotal=adjustments.filter(function(a){return a.type==='add';}).reduce(function(s,a){return s+(parseFloat(a.amt)||0);},0);
 
@@ -13743,6 +13851,7 @@ function openARecModal(id){
     if(idx>=0)list[idx]=data;else list.push(data);
     DB.arecs=list;
 
+    if(ratesChanged)logAction('结算调价','应收对账',data.no,JSON.stringify({before:previous,after:changes}));
     logAction(isNew?'新增对账单':'编辑对账单','应收对账',data.no,(custNm||'')+' '+(month||'')+' ¥'+(total||0));
     cm();pgARec();showToast('对账单已保存 '+data.no,'success');
   },'保存');

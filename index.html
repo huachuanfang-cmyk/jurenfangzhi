@@ -17514,7 +17514,7 @@ function openRollCard(r,grp){
   var matches=document.createElement('div');
   matches.style.cssText='grid-column:1/-1;max-height:130px;overflow:auto;color:#38587b;font-size:12px';
   box.append(matches);
-  field('customer','客户',shortName(o.custNm||grp.custNm||r.custNm||''));field('date','日期',fgLocalDate());
+  field('customer','客户',shortName(o.custNm||grp.custNm||r.custNm||''));field('date','日期','');fields.date.placeholder='选填';
   field('po','客户订单号',o.custNo);field('style','款号',o.sty);
   field('no','生产单号',o.no||grp.ordNo);field('code','编号',o.prodNo);
   field('fab','布料',o.fab||grp.fab);
@@ -17523,7 +17523,7 @@ function openRollCard(r,grp){
   hint.style.cssText='grid-column:1/-1;color:#536883';
   hint.textContent='切换幅宽单位不换算数值，请核对幅宽。';
   box.append(hint);
-  field('color','颜色',r.colorNm);field('shade','色号',r.colorCode||r.code||c.code);
+  field('color','颜色',r.colorNm);field('shade','色号',r.colorCode||r.code||c.code);fields.shade.placeholder='必填';fields.shade.required=true;
   field('ticket','布票','');
   field('kg','重量',+r.kg?r.kg:'','kg');field('m','米长',+r.m?r.m:'','米');
   var lines,w,h,font,pending=false;
@@ -17580,12 +17580,50 @@ function openRollCard(r,grp){
     var ratio=buttons[2].disabled?1.6:w/h;
     paper.style.height=paper.clientWidth/ratio+'px';
     var content=document.createElement('div');
-    content.style.cssText='padding:5%;font-family:Arial,"Microsoft YaHei",sans-serif;line-height:1.6;overflow-wrap:anywhere';
-    lines.forEach((s,n)=>{var row=document.createElement('div');row.textContent=s;if(!n)row.style.cssText="font-weight:bold;text-align:center;border-bottom:1px solid;margin-bottom:.4em";if(n===lines.length-1)row.style.cssText='margin-top:.2em;border-top:1px solid;font-weight:bold;font-size:1.14em';content.append(row);});
+    content.style.cssText='height:99%;box-sizing:border-box;padding:5%;display:flex;flex-direction:column;justify-content:space-between;color:black;font-family:Arial,"Microsoft YaHei",sans-serif;line-height:1.35;white-space:nowrap';
+    function node(parent,text,css){
+      var el=document.createElement('div');el.style.cssText=css||'';el.textContent=text;parent.append(el);return el;
+    }
+    node(content,lines[0],'font-size:1.29em;font-weight:bold;text-align:center;letter-spacing:.035em;border-bottom:.09em solid;padding-bottom:.38em');
+    var block;
+    function group(rule){
+      block=node(content,'','display:grid;grid-template-columns:27% minmax(0,1fr);align-items:center;row-gap:.32em;'+(rule?'border-block:.065em solid;padding:.65em 0':''));
+    }
+    function row(title,value,bold){
+      if(!value)return;
+      node(block,title,'font-size:.9em');
+      node(block,value,'width:max-content;'+(bold?'font-weight:bold;font-size:1.16em':''));
+    }
+    group(false);
+    row('客户',v('customer'));row('客户订单号',v('po'));row('款号',v('style'));row('生产单号',v('no'));row('编号',v('code'));
+    group(true);
+    row('布料',v('fab'));
+    row('规格',[v('width')&&v('width')+' '+unit.value,v('gsm')&&v('gsm')+' g/m²'].filter(Boolean).join(' × '));
+    row('颜色',v('color'),true);row('色号',v('shade')||'请填写色号',true);
+    group(false);
+    row('缸号',v('vat'),true);row('疋号',v('roll'),true);row('布票',v('ticket'));row('日期',v('date'));
+    var foot=node(content,'','display:flex;justify-content:space-between;align-items:baseline;border-top:.12em solid;padding-top:.5em;gap:.6em');
+    function metric(name,value,suffix){
+      var box=node(foot,name,'display:flex;align-items:baseline;gap:.4em');
+      node(box,value||'—','font-size:1.5em;font-weight:bold');if(value)node(box,suffix,'font-weight:bold');
+    }
+    metric('重量',v('kg'),'kg');metric('米长',v('m'),'米');
     paper.append(content);
-    for(font=paper.clientWidth/17;font>3;font-=.25){content.style.fontSize=font+'px';if(content.offsetHeight<=paper.clientHeight*.97)break;}
-    buttons[1].disabled=pending;
-    buttons[2].disabled=pending||buttons[2].disabled||content.offsetHeight>paper.clientHeight;
+    font=paper.clientWidth/22.7;
+    content.style.fontSize=font+'px';
+    Array.from(content.children).forEach(function(section){
+      if(section.style.display!=='grid')return;
+      Array.from(section.children).forEach(function(cell,i){
+        if(i%2===0)return;
+        var scale=section.clientWidth*.71/cell.getBoundingClientRect().width;
+        if(scale<1)cell.style.fontSize=(scale*parseFloat(getComputedStyle(cell).fontSize)/font)+'em';
+      });
+    });
+    while(font>4&&(content.scrollHeight>content.clientHeight||content.scrollWidth>content.clientWidth)){
+      font-=.25;content.style.fontSize=font+'px';
+    }
+    buttons[1].disabled=pending||!v('shade');
+    buttons[2].disabled=pending||!v('shade')||buttons[2].disabled||content.scrollHeight>content.clientHeight;
   }
   buttons[0].onclick=()=>d.close();
   buttons[1].onclick=async()=>{try{await navigator.clipboard.writeText(lines.join('\n'));buttons[1].textContent='已复制';}catch(err){prompt('请手动复制',lines.join('  '));}};
@@ -17595,6 +17633,7 @@ function openRollCard(r,grp){
     win.document.close();
     var label=paper.firstChild.cloneNode(true);
     win.document.body.append(label);
+    label.style.height=(h*.99)+'mm';
     label.style.fontSize=(font*w/paper.clientWidth)+'mm';
     win.focus();win.print();
   };

@@ -104,6 +104,12 @@ with sync_playwright() as pw:
     assert e('_pdfTitles')==['浅粉色_DNSP20161202']*2 and p.title()==title
     assert e("deliveryPdfName({colors:['蓝','红'],style:'A/B'})")=='多色_A-B'
     assert e("deliveryPdfName({colors:['蓝'],no:'DH001'})")=='蓝_DH001'
+    e("""()=>{window._pdfTitles=null;printDoc('染整加工单','<p>模拟</p>','G20260716','合一染厂')}""")
+    p.wait_for_function("window._pdfTitles",timeout=4500)
+    assert e('_pdfTitles')==['G20260716（合一染厂）']*2 and p.title()==title
+    assert e("deliveryPdfName({documentType:'织厂加工单',no:'G01',partner:'华/通'})")=='G01（华-通）'
+    assert e("deliveryPdfName({documentType:'纱线采购',no:'Y01'})")=='Y01（纱线采购）'
+    print('PASS contract PDF name and title restoration')
     print('PASS delivery PDF name and title restoration')
     p.close()
     p=fresh()

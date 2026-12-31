@@ -3139,8 +3139,13 @@ setTimeout(autoSnapshot, 2000);
 
 // ══ 颜色级别生产进度状态 ══
 // ── 统一打印函数（隐藏iframe原地打印，零多余窗口） ──
-function deliveryPdfName({colors,style,no}){
+function deliveryPdfName({colors,style,no,partner,documentType}){
   const clean=value=>Array.from(String(value||'').replace(/[\\/:*?"<>|\x00-\x1f]/g,'-').trim()).slice(0,70).join('').replace(/[. ]+$/,'');
+  if(documentType){
+    const ref=clean(no),name=clean(partner);
+    const base=ref&&ref!=='—'?ref:clean(documentType);
+    return base+'（'+(name&&name!=='—'?name:clean(documentType))+'）';
+  }
   const names=[...new Set(colors.map(clean).filter(Boolean))];
   const color=names.length>1?'多色':names[0]||'送货单';
   const ref=clean(style);
@@ -8063,7 +8068,7 @@ function printSalesContract(ordId){
     +'</tr>'
     +'</table>'
     +'</div>';
-  printDoc('销售合同',body,o.no);
+  printDoc('销售合同',body,o.no,o.custNm);
 }
 
 // ═══ TRACKING ═══
@@ -8776,7 +8781,7 @@ function docHeader(title,company){
   var co=company||CO;
   return '<div class="doch"><img src="'+LOGO+'" style="width:55px;height:55px;object-fit:contain"><div><div class="docn">'+esc(co.nm)+'</div><div class="doci">地址：'+esc(co.addr)+'　电话：'+esc(co.tel)+'　传真：'+esc(co.fax)+'</div></div></div><div class="doct">'+title+'</div>';
 }
-function printDoc(title,body,ordNo){
+function printDoc(title,body,ordNo,partner,fileNo){
   if(typeof procPrintLabel==='function')body=procPrintLabel(title)+body;
   var parts=[
     '<!DOCTYPE html><html><head><meta charset="UTF-8">',
@@ -8786,7 +8791,7 @@ function printDoc(title,body,ordNo){
     body,
     '</body></html>'
   ];
-  printHTML(parts.join(''));
+  printHTML(parts.join(''),{documentType:title,no:fileNo||ordNo,partner});
 }
 
 // 加工单共用保护。只冻结生产和打印所需的字段，不复制销售价格、收款或银行资料。
@@ -8902,8 +8907,8 @@ function procReprint(kind,legacy){
     if(confirm('这张历史单没有完整快照，当前内容可能与原件不同。请对照原件逐色核实。\n是否打印带“历史核对件”标识的副本？'))legacy();
     return;
   }
-  if(kind==='wd')printDoc('织厂加工单',buildWH(data),data.ord.no);
-  else printDoc('染整加工单',buildDH(data),data.ord.no);
+  if(kind==='wd')printDoc('织厂加工单',buildWH(data),data.ord.no,data.facNm);
+  else printDoc('染整加工单',buildDH(data),data.ord.no,data.facNm);
 }
 function procPrintLabel(title){
   var kind=title==='织厂加工单'?'wd':title==='染整加工单'?'dd':'';
@@ -9853,7 +9858,7 @@ function prvW(){
   cb.innerHTML=buildWH(d);
   card.appendChild(cb);prv.appendChild(card);
 }
-function prtW(){var d=getWD();if(!d)return alert('请先选择订单');printDoc('织厂加工单',buildWH(d),d.ord.no);}
+function prtW(){var d=getWD();if(!d)return alert('请先选择订单');printDoc('织厂加工单',buildWH(d),d.ord.no,d.facNm);}
 
 // ═══ DOC: DYEING ═══
 function ddBaseOrdId(ordId){
@@ -10562,7 +10567,7 @@ function prvD(){
   cb.innerHTML=buildDH(d);
   card.appendChild(cb);prv.appendChild(card);
 }
-function prtD(){var d=getDDdata();if(!d)return alert('请先选择订单');printDoc('染整加工单',buildDH(d),d.ord.no);}
+function prtD(){var d=getDDdata();if(!d)return alert('请先选择订单');printDoc('染整加工单',buildDH(d),d.ord.no,d.facNm);}
 
 // ═══ RECEIVABLE ═══
 // ═══ 工序记忆 ═══
@@ -15209,7 +15214,7 @@ function yarnPrintContract(id){
     +'<div class="sign-box"><div class="sign-lbl">供方（甲方）确认盖章</div><div style="font-size:12px;font-weight:700;margin-bottom:8px">'+(r.supplier||'&nbsp;')+'</div><div class="sign-line"></div><div class="sign-sub">签字：________________　日期：________________</div></div>'
     +'<div class="sign-box"><div class="sign-lbl">需方（乙方）确认</div><div style="font-size:11px;font-weight:600;margin-bottom:10px">'+esc(CO.nm)+'</div><div class="sign-line"></div><div class="sign-sub">签字：'+esc(CO.preparer)+'　日期：________________</div></div>'
     +'</div></body></html>';
-  printHTML(html);
+  printHTML(html,{documentType:'纱线采购',no:r.ordNo||ordRec?.no||r.poNo,partner:r.supplier});
 }
 
 function openYarnDetail(id){
@@ -15807,7 +15812,7 @@ function prtSpot(id){
     +'<div>供方（甲方）确认盖章：<div style="margin-top:28px;border-top:1px solid #999;padding-top:4px;color:#666">'+esc(stall.nm||r.stallNm||'')+'　日期：________</div></div>'
     +'<div>需方（乙方）确认：<div style="margin-top:28px;border-top:1px solid #999;padding-top:4px;color:#666">'+esc(CO.nm)+'　日期：________</div></div>'
     +'</div></body></html>';
-  printHTML(html);
+  printHTML(html,{documentType:'现货采购',no:r.ordNo||r.no,partner:stall.nm||r.stallNm});
 }
 
 // ── 发料/回仓页 pgYarnOut ──
@@ -20678,7 +20683,7 @@ function prtGreyFab(id){
       '<div style="border-top:1px solid #999;padding-top:4px;font-size:8pt;color:#555">签字：'+esc(CO.preparer)+'　日期：________________</div>'+
     '</div>'+
   '</div>';
-  printDoc('胚布订购合同',body,r.contractNo||'');
+  printDoc('胚布订购合同',body,r.contractNo||'',r.supplier,r.ordNo);
 }
 
 // ═══ 测试模式 ═══

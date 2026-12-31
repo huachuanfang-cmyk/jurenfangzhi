@@ -696,8 +696,7 @@ test('操作日志：关键单据(采购/对账/加工跟踪/报价/档案)都�
 
 test('对账单金额：列表/查看/打印同一实时口径(不再三处不一致)', () => {
   if (!/function arecComputeTotals\(rec\)/.test(html)) throw new Error('缺少对账单实时合计 arecComputeTotals(单一口径)');
-  // 进入对账单页时把保存值刷新成实时值,使列表=打印
-  if (!/if\(refreshARecStored\(r\)\)anyChg=true/.test(html)) throw new Error('pgARec 未在进入时刷新对账单实时合计');
+  if (!html.includes('recs=recs.map(function(r){return Object.assign({},r);});') || !html.includes('recs.forEach(function(r){refreshARecStored(r);});')) throw new Error('pgARec 未在副本上刷新实时合计');
   // 应收口径必须与 printARec 一致：货款+附加费−退货−扣减+附加−已收(下限0)
   if (!/var balance=Math\.max\(0,grandTotal\+totalFee-returnTotal-deductTotal\+addTotal-paidTotal\)/.test(html)) throw new Error('printARec 应收公式被改,需与 arecComputeTotals 保持一致');
   if (!/balance=Math\.max\(0,billable-paidTotal\)/.test(html)) throw new Error('arecComputeTotals 应收公式被改');

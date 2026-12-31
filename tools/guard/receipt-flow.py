@@ -1,0 +1,92 @@
+"""Offline AR receipt regression. Run from repo root with Python, playwright and PyMuPDF."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+import json, os, re, fitz
+ROOT=Path(__file__).resolve().parents[2]
+OUT=ROOT/'test-results'/'收款模拟'
+OUT.mkdir(exist_ok=True,parents=True)
+src=(ROOT/'index.html').read_text(encoding='utf8')
+assert src.count('    showTestMode();')==1
+# Keep the ordinary application shell in test mode. No changes to the real app file.
+src=src.replace('    showTestMode();',"""    document.getElementById('login-overlay').style.display='none';
+    document.getElementById('app').style.display='flex';""")
+url='https://erp.test/?test=1'
+def route(r):
+    if r.request.url==url:
+        r.fulfill(status=200,content_type='text/html; charset=utf-8',body=src)
+    else:
+        assert r.request.method=='GET' and 'supabase.co' not in r.request.url
+        r.abort()
+def order(n='A',size=3):
+    return dict(id='order-'+n,no='TEST-'+n,ordDate='2026-12-18',delDate='2026-12-28',fab='40S/1 精棉罗纹（模拟）',custNm='模拟客户',custNo='模拟样单',gaugeN='32',gaugeS='30',width='165',widthUnit='cm',weight='210',status='confirmed',payTm='月结30天',unitPr='35',prUnit='公斤',colors=[
+       dict(nm=['本白','粉色','浅蓝'][i] if i<3 else '样色'+str(i+1),code='C'+str(i+1).zfill(2),finQty=str(25+i*15),prodQty=str(25+i*15)) for i in range(size)])
+facts=[dict(id='f'+str(i),nm=x[0],prcs=[x[1]],ct='测试员'+str(i)) for i,x in enumerate([('甲织厂','织布厂'),('乙织厂','织布厂'),('甲染厂','染厂'),('乙整理厂','后整理厂')])]
+facts.append(dict(id='f4',nm='乙染厂',prcs=['染厂'],ct='测试员4'))
+errors=[];observed={};dialogs=[];sync_new=True
+def note(key,value):
+    observed[key]=value
+    print(key, value,flush=True)
+def dialog(d):
+    dialogs.append(d.message[:25])
+    if d.type=='confirm' and '检测到销售订单' in d.message and not sync_new:d.dismiss()
+    elif d.type=='prompt': d.accept('模拟客户减量')
+    else: d.accept()
+def fresh():
+    p=browser.new_page(viewport={'width':1620,'height':1024},locale='zh-CN',timezone_id='Asia/Shanghai',service_workers='block')
+    p.route("**/*",route)
+    p.set_default_timeout(2600)
+    p.on('dialog',dialog)
+    p.on('pageerror',lambda e:errors.append(str(e)))
+    p.goto(url)
+    assert p.evaluate('_testMode && !_supabaseData')
+    p.evaluate("""([o,f])=>{
+      DB.orders=o;DB.facts=f;DB.custs=[{id:'sim-c',nm:'模拟客户'}];_currentUser={role:'admin',name:'模拟员'};
+      DB.yarnouts=[{id:'stub',ordNo:o[0].no,ordId:o[0].id,type:'out',factory:f[0].nm,kg:'135',date:'2026-12-18'},
+      {id:'stub2',ordNo:o[0].no,ordId:o[0].id,type:'ret',factory:f[0].nm,kg:'5',date:'2026-12-18'}];
+      window._prints=[];window.printHTML=markup=>_prints.push(applyPrintPolish(markup));
+    }""",[[order(),order('B'),order('C',21)],facts])
+    return p
+with sync_playwright() as pw:
+    shells=list((Path(os.getenv('LOCALAPPDATA',''))/'ms-playwright').glob('chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe'))
+    browser=pw.chromium.launch(headless=True,executable_path=str(sorted(shells)[-1]) if shells else None)
+    note('browser',browser.version)
+    p=fresh()
+
+    e=p.evaluate
+    e("""()=>{const o=DB.orders[0];o.unitPr='100';DB.orders=[o];saveFgRolls([25,100].map((kg,i)=>({id:'r'+i,kg,ordId:o.id,colorNm:'本白',status:'in'})));openFGOutM(o.id)}""")
+    def save():
+     p.locator('#ov .mf .bp').last.click()
+     p.wait_for_timeout(400)
+     print(dialogs[-1:],errors);dialogs.clear()
+    for i in range(2):
+     p.locator('.fgo-roll-cb').first.check();save()
+     if i==0:e("cm();openFGOutM(DB.orders[0].id)")
+    e("cm();openFGReturn(DB.fgouts[0].id)");p.locator('.fgret-roll-cb').first.check();save()
+    e("cm();pgARec();openARecModal()")
+    p.select_option('#ar-cust','模拟客户');p.fill('#ar-month',e('fgLocalDate().slice(0,7)'))
+    p.get_by_text("拉取未对账出货记录",exact=False).last.click()
+    for cb in p.locator('.ar-out-cb:not(.ar-ret-cb)').all():cb.check()
+    p.locator('.ar-adj-amt').first.fill('20')
+    p.get_by_text('＋ 添加扣减/附加',exact=True).last.click()
+    p.locator('.ar-adj-type').last.select_option('add')
+    p.locator('.ar-adj-amt').last.fill('20')
+    p.get_by_text('＋ 录入收款',exact=True).last.click()
+    p.locator('.ar-pay-amt').last.fill('6000')
+    save()
+    def check(a,b):
+     v=e("DB.arecs.map(r=>[+r.paidTotal,+r.balanceAmt,r.status,arecComputeTotals(r).balance])")
+     print(v);assert v==[[a,b,'pending' if b else 'settled',b]]
+    check(6000,4000)
+    e("cm();openPaymentModal(DB.arecs[0].id)")
+    p.fill('#pay-amt','3998');p.get_by_text('剩余尾数抹零',exact=True).click();save()
+    check(9998,0)
+    def edit():
+     e("cm();openARecModal(DB.arecs[0].id)");p.wait_for_timeout(320)
+    edit();p.get_by_text('撤销',exact=True).last.click();save();check(6000,3998)
+    edit();save();check(6000,3998)
+    edit()
+    p.get_by_text('＋ 录入收款',exact=True).last.click()
+    p.locator('.ar-pay-amt').last.fill('3998')
+    save();check(9998,0)
+    assert not errors
+    browser.close()

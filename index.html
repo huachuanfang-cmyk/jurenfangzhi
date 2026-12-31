@@ -11966,9 +11966,9 @@ function pgARec(){
   if(cleaned)DB.fgouts=fgoutsDB;
   var pg=document.getElementById('pg');if(!pg)return;pg.innerHTML='';
   var recs=DB.arecs||[];
-  // ── 实时一致：进入页面时把每张对账单的保存合计刷新成当前真实值(本期货款/退货/应收)，
-  //    使 列表 = 查看 = 打印 三处永远一致(变化才写回，避免同步抖动) ──
-  (function(){var anyChg=false;recs.forEach(function(r){if(refreshARecStored(r))anyChg=true;});if(anyChg)DB.arecs=recs;})();
+  // 在副本上刷新列表，避免仅查看页面就重写历史账款。
+  recs=recs.map(function(r){return Object.assign({},r);});
+  recs.forEach(function(r){refreshARecStored(r);});
   var today=new Date();today.setHours(0,0,0,0);
 
   // 页头
@@ -12302,7 +12302,7 @@ function arecComputeTotals(rec){
   (rec&&rec.outIds||[]).forEach(function(oid){
     var out=fgoutsDB.find(function(x){return x.id===oid;});if(!out||voided(out))return;
     var ord=orders.find(function(x){return x.no===out.ordNo;})||{};
-    if(out.isQuick)totalFee+=parseFloat(out.feeAmt)||0; // 快速出货附加费(口径同原)
+    totalFee+=parseFloat(out.feeAmt)||0;
     grandTotal+=outBillAmount(out,ord,rolls).amt; // 收入唯一口径(逐疋含加价)
   });
   var returnTotal=getARecReturnRows(rec,fgoutsDB,orders,rolls).reduce(function(s,d){return s+(parseFloat(d.amt)||0);},0);
@@ -12873,41 +12873,73 @@ function printARec(id){
   printHTML(html);
 }
 
+function arMoney(value){return Math.round((Number(value)||0)*100)/100;}
+function arPaymentSum(rows){
+  return arMoney(rows.reduce((sum,p)=>sum+(p.voided==='1'?0:arMoney(p.amt)),0));
+}
 function openPaymentModal(arecId){
   var rec=DB.arecs.find(function(x){return x.id===arecId;});
-  if(!rec)return;
+  if(!rec||rec.status==='voided')return;
+  var snapshot=JSON.stringify(rec);
+  var live=arecComputeTotals(rec);
+  var paid=arPaymentSum(rec.payments||[]);
+  var due=arMoney(live.billable-paid);
+  var mismatch=paid!==arMoney(rec.paidTotal)||(rec.payments||[]).some(p=>p.voided==='1'&&!p.voidReason);
+  var waive=false;
   var modal=buildModal('录入收款 — '+rec.custNm,'',function(body){
     body.style.cssText='padding:16px;display:flex;flex-direction:column;gap:12px';
     var info=document.createElement('div');
     info.style.cssText='background:#EFF6FF;border-left:3px solid #BFDBFE;border-radius:3px;padding:8px 12px;font-size:11px;color:#1e3a8a;line-height:2';
     var _mRange=esc(rec.month||'')+(rec.monthTo&&rec.monthTo!==rec.month?' 至 '+esc(rec.monthTo):'');
-    info.innerHTML='<strong>客户：</strong>'+esc(rec.custNm)+'　<strong>对账月份：</strong>'+_mRange+'　<strong>欠尾款：</strong>¥'+(parseFloat(rec.balanceAmt)||0).toFixed(2);
+    info.innerHTML='<strong>客户：</strong>'+esc(rec.custNm)+'　<strong>对账月份：</strong>'+_mRange+'　<strong>欠尾款：</strong>¥'+due.toFixed(2)+'　累计实收 ¥'+paid.toFixed(2);
     body.appendChild(info);
     var g=document.createElement('div');g.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:10px';
     function mF(lbl,el){var w=document.createElement('div');var l=document.createElement('label');l.style.cssText='display:block;font-size:9px;font-weight:700;color:#999;letter-spacing:.5px;margin-bottom:4px';l.textContent=lbl;w.appendChild(l);w.appendChild(el);return w;}
     function mI(id,val,ph,type){var i=document.createElement('input');i.id='pay-'+id;i.value=val||'';i.placeholder=ph||'';i.type=type||'text';i.style.cssText='width:100%;padding:7px 10px;border:1.5px solid var(--bd);border-radius:6px;font-size:12px;background:#fff;outline:none;box-sizing:border-box';return i;}
     var amtInp=mI('amt','','¥ 收款金额');amtInp.type='number';amtInp.style.color='#16a34a';amtInp.style.fontWeight='700';amtInp.style.borderColor='#A7F3D0';
     g.appendChild(mF('收款金额 *',amtInp));
-    g.appendChild(mF('收款日期',mI('date',new Date().toISOString().slice(0,10),'','date')));
+    g.appendChild(mF('收款日期',mI('date',fgLocalDate(),'','date')));
     g.appendChild(mF('收款方式',mI('method','转账','如：转账、现金')));
     g.appendChild(mF('备注',mI('rm','','如：凭证号')));
+    amtInp.min='0';amtInp.step='0.01';
     body.appendChild(g);
+    var summary=document.createElement('strong');
+    var btn=mkBtn('剩余尾数抹零','btn bs',function(){
+      if(waive){waive=false;return update();}
+      var left=arMoney(due-Number(amtInp.value));
+      if(!amtInp.validity.valid||left<=0)return alert('请核对本次实收金额');
+      if(confirm('确认将剩余 ¥'+left.toFixed(2)+' 全部扣减？这笔金额不计入实收。'))waive=true;
+      update();
+    });
+    function update(){
+      var left=arMoney(due-Number(amtInp.value));
+      summary.textContent=waive?'抹零 ¥'+left.toFixed(2)+'，保存后结清':'本次收款后余额 ¥'+left.toFixed(2);
+      btn.textContent=waive?'取消抹零':'剩余尾数抹零';
+    }
+    amtInp.oninput=function(){waive=false;update();};
+    body.append(summary,btn);update();
+    if(mismatch)body.append('历史收款明细需要核对，请先核实到账与撤销记录，避免重复收款。');
   },function(){
-    var amt=parseFloat((document.getElementById('pay-amt')||{value:0}).value)||0;
-    if(!amt)return alert('请填写收款金额');
-    var date=(document.getElementById('pay-date')||{value:''}).value;
-    var method=(document.getElementById('pay-method')||{value:''}).value;
-    var rm=(document.getElementById('pay-rm')||{value:''}).value;
-    var payment={date:date,amt:String(amt),method:method,rm:rm};
-    if(!rec.payments)rec.payments=[];
-    rec.payments.push(payment);
-    // 重算欠尾款
-    var totalPaid=rec.payments.reduce(function(s,p){return s+(p.voided==='1'?0:parseFloat(p.amt)||0);},0);
-    var netAmt=(parseFloat(rec.totalAmt)||0)+(parseFloat(rec.shipFeeTotal)||0)-(parseFloat(rec.deductTotal)||0)+(parseFloat(rec.addTotal)||0);
-    rec.balanceAmt=String(Math.max(0,netAmt-totalPaid));
-    if(parseFloat(rec.balanceAmt)<=0)rec.status='settled';
-    DB.arecs=DB.arecs;
-    logAction('录入收款','应收对账',rec.no||rec.id,(rec.custNm||'')+' ¥'+amt+(method?' '+method:''));
+    var list=DB.arecs,idx=list.findIndex(x=>x.id===arecId);
+    if(idx<0||JSON.stringify(list[idx])!==snapshot||arecComputeTotals(rec).billable!==live.billable)return alert('账单已变化，请重新打开核对');
+    if(mismatch)return alert('历史收款有差异或缺少撤销原因，请先核对明细');
+    var input=document.getElementById('pay-amt'),amt=Number(input.value);
+    if(!input.validity.valid||!Number.isFinite(amt)||amt<0||(!amt&&!waive)||amt>due||due<=0)return alert('请核对金额，不得超过待收余额');
+    var date=document.getElementById('pay-date').value;
+    var method=document.getElementById('pay-method').value;
+    var rm=document.getElementById('pay-rm').value;
+    var tail=waive?arMoney(due-amt):0;
+    var next=Object.assign({},rec,{payments:(rec.payments||[]).slice(),adjustments:(rec.adjustments||[]).slice()});
+    if(amt)next.payments.push({date:date,amt:String(amt),method:method,rm:rm});
+    if(tail){
+      next.adjustments.push({type:'deduct',desc:'尾数抹零',amt:String(tail),ref:date});
+      next.deductTotal=String(arMoney(live.deduct+tail));
+    }
+    next.paidTotal=String(arPaymentSum(next.payments));
+    next.balanceAmt=String(arMoney(due-amt-tail));
+    next.status=+next.balanceAmt?'pending':'settled';
+    list[idx]=next;DB.arecs=list;
+    logAction('录入收款','应收对账',rec.no||rec.id,(rec.custNm||'')+' ¥'+amt+(method?' '+method:'')+(tail?' 抹零 ¥'+tail:''));
     cm();pgARec();showToast('收款已录入','success');
   },'确认录入');
   om(modal);
@@ -13174,7 +13206,7 @@ function openARecModal(id){
         }
         var cb=document.createElement('input');cb.type='checkbox';cb.className='ar-out-cb';cb.value=o.id;
         // 新建默认勾选；编辑模式下，只勾选之前保存的那些
-        cb.checked=!rec||savedOutIds.indexOf(o.id)>=0;
+        cb.defaultChecked=!!rec&&savedOutIds.indexOf(o.id)>=0;
         cb.dataset.kg=kg.toFixed(1);cb.dataset.amt=amt.toFixed(2);cb.dataset.fee=feeAmt.toFixed(2);
         cb.onchange=calcTotal;
         var cbTd=document.createElement('td');cbTd.style.cssText='padding:5px 8px;text-align:center';cbTd.appendChild(cb);
@@ -13259,6 +13291,8 @@ function openARecModal(id){
 
       function calcTotal(){
         var cbs=outWrap.querySelectorAll('.ar-out-cb:checked:not(.ar-ret-cb)');
+        saCb.checked=cbs.length>0&&cbs.length===matched.length;
+        if(allCb2)allCb2.checked=saCb.checked;
         var totKg=0,totAmt=0,totFee=0;
         cbs.forEach(function(c){totKg+=parseFloat(c.dataset.kg||0);totAmt+=parseFloat(c.dataset.amt||0);totFee+=parseFloat(c.dataset.fee||0);});
         var si=document.getElementById('ar-sel-info');if(si)si.textContent='已选'+cbs.length+'笔 · 货款¥'+totAmt.toFixed(2)+(totFee?' + 附加¥'+totFee.toFixed(2):'');
@@ -13450,7 +13484,10 @@ function openARecModal(id){
       var methInp=document.createElement('input');methInp.className='ar-pay-meth';methInp.placeholder='方式（转账/现金）';methInp.value=p?p.method||'':'';methInp.style.cssText='flex:1;padding:5px 8px;border:1.5px solid #A7F3D0;border-radius:6px;font-size:11px;background:#fff;outline:none';
       var rmInp=document.createElement('input');rmInp.className='ar-pay-rm';rmInp.placeholder='备注';rmInp.value=p?p.rm||'':'';rmInp.style.cssText='flex:2;padding:5px 8px;border:1.5px solid #A7F3D0;border-radius:6px;font-size:11px;background:#fff;outline:none';
       var del;
-      if(p&&p.voided){
+      if(p&&p.voided==='1'){
+        row.originalVoid=p;
+        var flag=document.createElement('input');flag.type='hidden';flag.className='ar-pay-voided';flag.value='1';row.append(flag);
+        [amtInp,dateInp,methInp,rmInp].forEach(x=>x.disabled=true);
         row.style.opacity='0.6';
         var badg=document.createElement('span');badg.textContent='已撤销';badg.style.cssText='font-size:10px;color:#dc2626;font-weight:600;background:#FEE2E2;padding:2px 8px;border-radius:4px;white-space:nowrap';
         row.appendChild(badg);
@@ -13480,6 +13517,13 @@ function openARecModal(id){
     initPays.forEach(function(p){addPayRow(p);});
     body.appendChild(payWrap);
     body.appendChild(mkBtn('＋ 录入收款','btn bsm bgn',function(){addPayRow(null);}));
+    body.appendChild(mkBtn('剩余尾数抹零','btn bsm bs',function(){
+      var tail=recalcBalance();
+      if(!(tail>0))return alert('当前没有待收尾款');
+      if(!confirm('确认将剩余 ¥'+tail.toFixed(2)+' 全部扣减？这笔金额不计入实收。'))return;
+      addAdjRow({type:'deduct',desc:'尾数抹零',amt:String(tail)});
+      recalcBalance();
+    }));
 
     // ⑤ 汇总
     var s5=document.createElement('div');s5.style.cssText='background:#1e3a8a;color:#fff;padding:12px 16px;border-radius:6px;display:flex;justify-content:flex-end;align-items:center;gap:16px;flex-wrap:wrap;margin-top:4px';
@@ -13529,6 +13573,7 @@ function openARecModal(id){
       set('add',f(shipFee+add));
       set('paid',f(paid));
       set('balance',f(bal));
+      return arMoney(bal);
     }
     setTimeout(recalcBalance,100);
     // 编辑模式：自动拉取出货记录（客户和月份已回填）并重算汇总
@@ -13610,6 +13655,7 @@ function openARecModal(id){
       var parentCb=parentId?document.querySelector('.ar-out-cb[value="'+parentId+'"]:not(.ar-ret-cb)'):null;
       if(!parentCb||parentCb.checked) selRetIds.push(c.dataset.retId);
     });
+    if(!selOutIds.length)return alert('请先拉取并勾选送货单，再保存对账单');
     var gross=0,shipFeeTotal=0,returnTotal=0;
     document.querySelectorAll('.ar-out-cb:checked:not(.ar-ret-cb)').forEach(function(c){
       gross+=parseFloat(c.dataset.amt||0);
@@ -13638,6 +13684,7 @@ function openARecModal(id){
     // 收款
     var payments=[];
     document.querySelectorAll('.ar-pay-row').forEach(function(row){
+      if(row.originalVoid){payments.push(row.originalVoid);return;}
       var amt=parseFloat(row.querySelector('.ar-pay-amt').value)||0;
       var date=row.querySelector('.ar-pay-date').value;
       var method=row.querySelector('.ar-pay-meth').value;
@@ -13645,17 +13692,24 @@ function openARecModal(id){
       var voided=row.querySelector('.ar-pay-voided');
       var isVoided=voided&&voided.value==='1';
       var voidReason=isVoided?(row.querySelector('.ar-pay-voidreason')&&row.querySelector('.ar-pay-voidreason').value)||'':'';
-      if(amt||isVoided)payments.push({amt:String(amt),date:date,method:method,rm:rm,voided:'1',voidReason:voidReason});
+      if(amt||isVoided){
+        var payment={amt:String(amt),date:date,method:method,rm:rm};
+        if(isVoided){payment.voided='1';payment.voidReason=voidReason;}
+        payments.push(payment);
+      }
     });
-    var paidTotal=payments.reduce(function(s,p){return s+(p.voided==='1'?0:parseFloat(p.amt)||0);},0);
+    if(payments.some(p=>p.voided!=='1'&&(+p.amt<0||arMoney(p.amt)!==+p.amt)))return alert('收款金额不能为负，最多保留两位小数');
+    var paidTotal=arPaymentSum(payments);
     var netAmt=total+shipFeeTotal-deductTotal+addTotal;
-    var balance=Math.max(0,netAmt-paidTotal);
+    netAmt=arMoney(netAmt);
+    if(paidTotal>0&&paidTotal>netAmt)return alert('累计收款超过应收，请核对退货、扣减和收款金额');
+    var balance=Math.max(0,arMoney(netAmt-paidTotal));
 
     var data={
       id:rec?rec.id:'ar_'+Date.now(),
       no:rec?rec.no:arecNo(),
       custNm:custNm,month:month,monthTo:monthTo,payType:payType,dueDate:dueDate,
-      outIds:selOutIds,retIds:selRetIds,totalAmt:String(total),shipFeeTotal:String(shipFeeTotal),returnTotal:String(returnTotal),
+      outIds:selOutIds,retIds:selRetIds,totalAmt:String(gross),shipFeeTotal:String(shipFeeTotal),returnTotal:String(returnTotal),
       adjustments:adjustments,deductTotal:String(deductTotal),addTotal:String(addTotal),
       payments:payments,paidTotal:String(paidTotal),
       balanceAmt:String(balance),
@@ -13668,6 +13722,7 @@ function openARecModal(id){
       createdDate:rec?rec.createdDate:new Date().toISOString().slice(0,10)
     };
 
+    if(rec&&JSON.stringify(DB.arecs.find(x=>x.id===rec.id))!==JSON.stringify(rec))return alert('账单已变化，请重新打开核对');
     // 标记出货记录已对账（编辑时：先清除原本挂在本单但此次未被勾选的记录）
     var fgoutsDB=DB.fgouts||[];
     var prevOutIds=(rec&&rec.outIds)||[];
